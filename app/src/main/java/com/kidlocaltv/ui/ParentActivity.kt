@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.SystemClock
 import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.Gravity
@@ -18,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.kidlocaltv.R
 import com.kidlocaltv.core.KidsRules
+import com.kidlocaltv.core.PinLock
 import com.kidlocaltv.core.Verdict
 import com.kidlocaltv.data.KidsStore
 import java.util.Date
@@ -42,8 +42,6 @@ class ParentActivity : Activity() {
     private val touched = BooleanArray(PIN_LENGTH)
     private var pos = 0
     private var firstPin = ""
-    private var wrongTries = 0
-    private var lockedUntil = 0L
     private var boxes: List<TextView> = emptyList()
     private var pinTitle: TextView? = null
     private var pinMessage: TextView? = null
@@ -56,6 +54,7 @@ class ParentActivity : Activity() {
         root = FrameLayout(this).apply { setBackgroundResource(R.color.bg) }
         setContentView(root)
         showPin(if (kids.hasPin) Stage.ENTER else Stage.CREATE, null)
+        if (kids.pinWaitMs() > 0) showLockMessage()
     }
 
     // ---- PIN ----
@@ -119,7 +118,7 @@ class ParentActivity : Activity() {
     }
 
     private fun onPinKey(keyCode: Int): Boolean {
-        if (SystemClock.elapsedRealtime() < lockedUntil) {
+        if (kids.pinWaitMs() > 0) {
             showLockMessage()
             return true
         }
@@ -149,13 +148,11 @@ class ParentActivity : Activity() {
         val pin = digits.joinToString("")
         when (stage) {
             Stage.ENTER -> if (kids.checkPin(pin)) {
-                wrongTries = 0
+                kids.pinLock = PinLock()
                 showSettings()
             } else {
-                wrongTries++
-                if (wrongTries >= MAX_TRIES) {
-                    wrongTries = 0
-                    lockedUntil = SystemClock.elapsedRealtime() + LOCK_MS
+                kids.pinLock = kids.pinLock.wrongPin(System.currentTimeMillis())
+                if (kids.pinWaitMs() > 0) {
                     showPin(Stage.ENTER, null)
                     showLockMessage()
                 } else {
@@ -178,7 +175,7 @@ class ParentActivity : Activity() {
     }
 
     private fun showLockMessage() {
-        val seconds = ((lockedUntil - SystemClock.elapsedRealtime()) / 1000 + 1).toInt()
+        val seconds = ((kids.pinWaitMs() + 999) / 1000).toInt()
         pinMessage?.text = getString(R.string.pin_locked, seconds)
     }
 
@@ -466,8 +463,6 @@ class ParentActivity : Activity() {
         private const val CHIP_BREAK = 0xFFEF6C00.toInt()
         private const val CHIP_STOP = 0xFFC62828.toInt()
         private const val CHIP_NIGHT = 0xFF3949AB.toInt()
-        private const val MAX_TRIES = 5
-        private const val LOCK_MS = 60_000L
         private const val GIVE_MINUTES = 15
         private val DAILY_CHOICES = listOf(0, 15, 30, 45, 60, 90, 120, 150, 180, 240)
         private val BREAK_EVERY_CHOICES = listOf(0, 10, 15, 20, 30, 45, 60)

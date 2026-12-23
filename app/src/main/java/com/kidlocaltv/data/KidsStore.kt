@@ -3,6 +3,7 @@ package com.kidlocaltv.data
 import android.content.Context
 import com.kidlocaltv.core.KidsGuard
 import com.kidlocaltv.core.KidsRules
+import com.kidlocaltv.core.PinLock
 import com.kidlocaltv.core.Verdict
 import com.kidlocaltv.core.WatchState
 import java.security.MessageDigest
@@ -92,6 +93,24 @@ class KidsStore(context: Context) {
         val salt = prefs.getString("pin_salt", null) ?: return false
         val expected = prefs.getString("pin_hash", null) ?: return false
         return MessageDigest.isEqual(expected.toByteArray(), hash(salt, pin).toByteArray())
+    }
+
+    /** Wrong tries and the wait after too many; saved, so reopening the PIN screen doesn't reset them. */
+    var pinLock: PinLock
+        get() = PinLock(prefs.getInt("pin_wrong_tries", 0), prefs.getLong("pin_locked_until", 0))
+        set(lock) {
+            prefs.edit()
+                .putInt("pin_wrong_tries", lock.wrongTries)
+                .putLong("pin_locked_until", lock.lockedUntil)
+                .apply()
+        }
+
+    /** Milliseconds until a PIN may be entered again; 0 when it may be now. */
+    fun pinWaitMs(now: Long = System.currentTimeMillis()): Long {
+        val saved = pinLock
+        val lock = saved.at(now)
+        if (lock != saved) pinLock = lock
+        return lock.remainingMs(now)
     }
 
     private fun hash(salt: String, pin: String): String =

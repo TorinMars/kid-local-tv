@@ -38,23 +38,24 @@ import org.videolan.libvlc.util.VLCVideoLayout
  * Launcher activity. Opens straight into full-screen playback of a random video.
  *
  * Remote controls:
- *  - Up / Down          shuffle mode: another random video; series mode: previous / next in folder
- *  - Right              switch to series mode for the current video's folder
- *  - Left               switch back to shuffle mode
+ *  - Up / Down          another random video
+ *  - Left / Right       previous / next episode in the current video's folder
  *  - OK / Play-Pause    pause or resume
  *  - Hold OK, or Menu   parent screen (PIN): limits, bedtime, manage videos
- *  - Back               does nothing: the player is the kids' home screen
+ *  - Back               only shows the now-playing card: the player is the kids' home screen
  *
  * Parental rules ([KidsGuard]): watch time is counted while a video plays. When a break, bedtime
  * or the daily limit applies, the player stops and shows the resting train until it is over.
  *
- * The position of the video being left is saved on every Up/Down switch (and when the app stops),
+ * The position of the video being left is saved on every switch with the arrow keys (and when the app stops),
  * and that video resumes from there the next time it comes up.
  *
  * Playback uses LibVLC, which decodes almost any format: hardware decoding via MediaCodec when the
  * TV supports the codec, and software decoding (libavcodec) otherwise.
  *
- * Videos on SMB shares are streamed through [SmbStreamServer] (loopback only) — never copied to the TV.
+ * Videos on SMB shares are streamed, never copied to the TV: LibVLC opens them with its own native
+ * SMB client ([SmbDirect]), and [SmbStreamServer] (loopback only) is the fallback for shares that
+ * client can't open.
  */
 class PlayerActivity : Activity() {
 
@@ -764,7 +765,7 @@ class PlayerActivity : Activity() {
 
     // ---- remote control ----
 
-    /** Back does nothing: this is the kids' home screen, and leaving it would open the TV's own. */
+    /** Back only shows the now-playing card: this is the kids' home screen, and leaving it would open the TV's own. */
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (!resting && ::navigator.isInitialized && player != null) showOverlay()

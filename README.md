@@ -6,7 +6,7 @@ Everything is set up on the TV with the remote, including the network folder; a 
 
 <p align="center"><img src="docs/images/tv-shuffle.png" width="820" alt="Kid Local TV playing a video in shuffle mode"></p>
 
-> **About the images:** The TV-screen pictures in this README are illustrations. They're drawn to match the app's real layouts, colours and text (`activity_setup.xml`, `activity_player.xml`, `strings.xml`), and the "videos" in them are placeholder art. The [web page](#2-add-videos-from-a-phone-or-computer) screenshot is a real capture of the page the app serves, connected to two test SMB shares.
+> **About the images:** The TV-screen pictures in this README are illustrations. The "videos" in them are placeholder art, and they show an earlier version of the app: the playback pictures still say "▶ series mode" (▶ is now the next episode), and the setup picture lacks the **Add a network folder on the TV** button. Where a picture and the text differ, the text is right. The [web page](#2-add-videos-from-a-phone-or-computer) screenshot is a real capture of the page the app serves, connected to two test SMB shares.
 
 ---
 
@@ -20,11 +20,12 @@ Everything is set up on the TV with the remote, including the network folder; a 
 | ▶️ **Instant playback** | Every launch after setup goes straight to full screen and plays a random video after about 1 s. ▲/▼ switch in 0.2–0.4 s, because the next videos are already loaded. |
 | 🔀 **Shuffle** | ▲ or ▼ plays another random video from the *whole* library, whatever folder or file order. |
 | 📺 **Episodes** | ◀ / ▶ go to the previous / next episode in the current video's folder. When a video ends, the next episode starts. |
-| 🔖 **Resume** | Each time ▲/▼ switches videos, the spot in the video you left is saved. That video resumes there next time. |
+| 🔖 **Resume** | Each time ▲ ▼ ◀ ▶ switch videos, or you leave the app, the spot in the video you left is saved. That video resumes there next time. |
 | 👪 **Parental controls** | Daily watch time, breaks, and bedtime hours, set on the TV behind a parent PIN. When time is up, a resting train replaces the video. |
 | 🚂 **Train loading screen** | While a video opens, a full-screen train rolls by instead of a black screen. |
 
 <p align="center"><img src="docs/images/diagram-flow.png" width="900" alt="Setup flow: first launch shows an address, add videos from a phone, later launches play immediately"></p>
+<p align="center"><sub>Step 2 can also be done on the TV itself, with the remote.</sub></p>
 
 ---
 
@@ -35,7 +36,7 @@ Everything is set up on the TV with the remote, including the network folder; a 
 When the library is empty, the app opens the setup screen. It offers two ways to add videos:
 
 - **Add a network folder on the TV** (the first button): everything with the remote, see below.
-- **Or use a phone or computer**: the TV starts a small web server on port `8080` and shows its address and a QR code (section 2). This way is also for uploading files to the TV.
+- **Or use a phone or computer**: the TV starts a small web server on port `8080` (or the next free one up to `8089` if that is taken) and shows its address and a QR code (section 2). This way is also for uploading files to the TV.
 
 <p align="center"><img src="docs/images/tv-setup.png" width="820" alt="Setup screen with the address and QR code"></p>
 
@@ -72,6 +73,7 @@ Paste a shared folder, and add a login if the share needs one. All of these form
 | `smb://mum:secret@192.168.1.20:445/Videos` | Login and port inside the link. You can use the separate login fields instead. |
 
 <p align="center"><img src="docs/images/diagram-network.png" width="900" alt="Network folders stream: the NAS share is read on demand through a loopback stream server into LibVLC"></p>
+<p align="center"><sub>The picture shows the fallback path. Normally LibVLC reads the share directly, without the built-in stream server.</sub></p>
 
 - **Nothing is copied.** The TV saves the link, the login and a small list of file names (a few KB). Each video is read from the share while it plays, and seeking and resume work as usual. LibVLC opens the share with its own native SMB client, which needs little CPU; the app's loopback stream server (smbj) is the fallback for shares that client can't open.
 - **Fast start.** The app starts from the cached file list, so launch is instant. It then re-checks each share in the background (at most every 10 minutes) to pick up new episodes.
@@ -99,7 +101,8 @@ The app opens full screen and starts a random video. A small card shows the titl
 #### ▲ ▼ Random videos
 
 - ▲ and ▼ both pick **another random video from the entire library**, local and network videos alike.
-- A "shuffle bag" makes sure every video plays once before any repeats, and the video that's playing never comes up again straight away.
+- Random picks come from a "shuffle bag": ▲ ▼ go through every video once before picking one again, and never pick the one that's playing (unless it's the only one).
+- The bag starts over each time the player opens, and when a background check of the network folders finishes. It also doesn't count videos that played another way (◀ ▶, the next episode starting by itself, or the first video after launch), so one of those can still come up as a random pick.
 
 #### ◀ ▶ Episodes in the same folder
 
@@ -112,6 +115,27 @@ The app opens full screen and starts a random video. A small card shows the titl
 - The **next episode in the same folder** starts automatically. After the last episode, the folder starts again from the first.
 - A video that is alone in its folder is followed by a random video.
 
+### 4. Resume where you left off
+
+- Switching videos with ▲ ▼ ◀ ▶ saves the current position of the video **being left**. Leaving the player (Home, or opening Parent settings) and a rest screen save it too.
+- When that video plays again, it starts from the saved spot. This works for network videos too.
+- Positions within the first 5 s or the last 15 s aren't kept, so a finished video starts fresh.
+
+---
+
+## Supported formats
+
+Playback uses **LibVLC 3.7** (from VideoLAN, the VLC engine). For each video it tries the TV's hardware decoder (MediaCodec) first and falls back to software decoding (libavcodec) when the hardware can't handle the codec.
+
+| Containers | `mp4 m4v mkv webm mov avi divx wmv asf flv f4v ts m2ts mts vob mpg mpeg m2v 3gp 3g2 ogv ogm rm rmvb dv mxf nut wtv dvr-ms ivf …` |
+|---|---|
+| Video codecs | H.264, H.265/HEVC, VP8, VP9, AV1, MPEG-1/2/4, DivX/Xvid, WMV 7/8/9, VC-1, Theora, RealVideo, ProRes, DV, MJPEG, and more |
+| Audio codecs | AAC, MP3, AC3/E-AC3, DTS, FLAC, Opus, Vorbis, WMA, PCM, and more |
+
+Software decoding of high-resolution HEVC or AV1 can be too slow on low-end TV boxes. If a file stutters, H.264 MP4 at 1080p is the safest choice. A file that can't be played is skipped with a short notice.
+
+---
+
 ## Remote control
 
 
@@ -122,7 +146,7 @@ The app opens full screen and starts a random video. A small card shows the titl
 | ▶ Right | Next episode in the same folder |
 | OK / Play-Pause | Pause / resume |
 | **Hold OK** or Menu | Open **Parent settings** (PIN) |
-| Back | Does nothing (this is the kids' home screen) |
+| Back | Only shows the now-playing card; it doesn't leave the player (this is the kids' home screen) |
 | Channel ▲▼, ⏮ ⏭ | Same as ▲▼ |
 | ⏪ ⏩ | Seek −/+ 10 s |
 
@@ -134,7 +158,7 @@ The app opens full screen and starts a random video. A small card shows the titl
 
 ## Parental controls
 
-Hold OK (or press Menu) and enter the parent PIN. The first time, you choose the 4-digit PIN there. Enter digits with the number keys, or with ▲ ▼ (change the number) and ◀ ▶ (move). After 5 wrong tries the PIN screen waits 60 s.
+Hold OK (or press Menu) and enter the parent PIN. The first time, you choose the 4-digit PIN there. Enter digits with the number keys, or with ▲ ▼ (change the number) and ◀ ▶ (move). After 5 wrong tries in a row the PIN screen waits 60 s. Leaving the screen or restarting the app doesn't reset the tries or the wait.
 
 The **Parent settings** screen shows:
 
@@ -152,7 +176,7 @@ The **Parent settings** screen shows:
 | ↺ Reset today | Starts today over: 0 minutes watched, and no break due or running. Bedtime still applies. |
 | Change PIN | Choose a new PIN. |
 
-While a rest screen is up, the remote does nothing except **hold OK / Menu** for the parent. A forgotten PIN is reset by clearing the app's data (*Settings → Apps → Kid Local TV → Clear data*); that also removes the saved shares and positions.
+While a rest screen is up, the remote does nothing except **hold OK / Menu** for the parent. A forgotten PIN is reset by clearing the app's data (*Settings → Apps → Kid Local TV → Clear data*); that also removes the saved shares and positions, and **deletes every video uploaded or downloaded to the TV**. Videos on network shares are not touched.
 
 These rules only work inside the player. They don't stop someone from leaving it with the Home button; for that, set Kid Local TV as Home (below) or use the TV's own child lock.
 
@@ -235,8 +259,9 @@ app/src/main/java/com/kidlocaltv/
 │   ├── Video.kt             # a video: local file or network (SMB) location
 │   ├── NaturalOrder.kt
 │   ├── KidsRules.kt         # parental rules: daily limit, breaks, bedtime, parent's extra time
+│   ├── PinLock.kt           # wrong PIN tries and the 60 s wait
 │   └── ResumePolicy.kt      # when to keep / clear saved positions
-├── server/                  # Pure JVM (no Android APIs), tested against real SMB servers
+├── server/                  # Pure JVM (no Android APIs); link parsing, ranges and read-ahead are unit tested, real SMB access is not
 │   ├── ImportServer.kt      # web page API: uploads, network folders, downloads, delete
 │   ├── NetworkSources.kt    # saved SMB shares + cached file lists, background rescans
 │   ├── SmbStreamServer.kt   # loopback HTTP server: streams SMB files with Range/seek support
@@ -246,12 +271,13 @@ app/src/main/java/com/kidlocaltv/
 │   ├── PrefetchInputStream.kt # read-ahead for the loopback stream server
 │   └── NetworkInfo.kt       # TV's LAN address
 ├── data/AppPrefs.kt         # setup flag, library location, saved positions, next start video
-├── data/KidsStore.kt        # parental rules, watch time, PIN (salted hash)
+├── data/KidsStore.kt        # parental rules, watch time, PIN (salted hash) and its wrong tries
 └── ui/
     ├── PlayerActivity.kt    # launcher, LibVLC full-screen player, remote handling
     ├── SetupActivity.kt     # first run + "Manage videos"
     ├── SourcesActivity.kt   # add / rescan / remove network folders on the TV
     ├── ParentActivity.kt    # PIN, parental settings
+    ├── HomeBootReceiver.kt  # opens the player after boot when it is the selected Home app
     ├── VlcEngine.kt         # one LibVLC for the process; players released in the background
     ├── TrainLoadingView.kt  # the train scene: loading, break, night
     ├── Preloader.kt         # keeps the next videos ready for instant Up/Down

@@ -18,7 +18,7 @@
     </plurals>
     <string name="start_watching">Start watching</string>
     <string name="back_to_watching">Back to watching</string>
-    <string name="remote_help">On the remote: ▲ ▼ change video · ▶ series mode · ◀ shuffle mode · OK pause · hold OK to come back here</string>
+    <string name="remote_help">On the remote: ▲ ▼ random video · ◀ ▶ previous / next episode · OK pause · hold OK for parent settings</string>
 
     <!-- Player -->
     <string name="mode_shuffle">🔀  Shuffle</string>
