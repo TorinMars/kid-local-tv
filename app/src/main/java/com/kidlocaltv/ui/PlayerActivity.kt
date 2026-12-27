@@ -38,7 +38,8 @@ import org.videolan.libvlc.util.VLCVideoLayout
  * Launcher activity. Opens straight into full-screen playback of a random video.
  *
  * Remote controls:
- *  - Up / Down          shuffle mode: another random video; series mode: previous / next in folder
+ *  - Up                 shuffle mode: the previous video; series mode: previous in folder
+ *  - Down               shuffle mode: another random video; series mode: next in folder
  *  - Right              switch to series mode for the current video's folder
  *  - Left               switch back to shuffle mode
  *  - OK / Play-Pause    pause or resume
@@ -629,11 +630,12 @@ class PlayerActivity : Activity() {
         ResumePolicy.save(positions, video.id, position, mp.length)
     }
 
-    private fun switchVideo(pick: () -> Video?) {
+    /** Switches to the video [pick] returns; [noneMessage] says why when it returns none. */
+    private fun switchVideo(noneMessage: Int = R.string.only_episode, pick: () -> Video?) {
         saveCurrentPosition()
         val next = pick()
         if (next == null) {
-            showToast(getString(R.string.only_episode))
+            showToast(getString(noneMessage))
             return
         }
         if (preloader.isReady(next)) {
@@ -861,7 +863,10 @@ class PlayerActivity : Activity() {
         val firstPress = event.repeatCount == 0
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                if (firstPress) switchVideo { navigator.up() }
+                if (firstPress) {
+                    val none = if (navigator.mode == PlaybackMode.SHUFFLE) R.string.no_previous_video else R.string.only_episode
+                    switchVideo(none) { navigator.up() }
+                }
                 return true
             }
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT -> {
@@ -1004,7 +1009,7 @@ class PlayerActivity : Activity() {
         const val NETWORK_CACHING_MS = 3_000
         const val DIRECT_NETWORK_CACHING_MS = 1_000
 
-        /** Videos kept preloaded: shuffle mode takes the next random picks for both Up and Down. */
+        /** Videos kept preloaded in shuffle mode: random picks for Down, and the previous video for Up. */
         const val SHUFFLE_AHEAD = 5
         /** Series mode: the next episodes (Down) and the previous ones (Up). */
         const val SERIES_AHEAD = 3

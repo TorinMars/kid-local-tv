@@ -18,7 +18,7 @@ Everything is set up on the TV with the remote, including the network folder; a 
 | 📡 **Network folders (SMB)** | Add `192.168.1.20/Videos` (or `smb://nas/Videos`, `\\nas\Videos`) and the TV **streams** from it. Nothing is copied, so the TV only stores a tiny file list. |
 | 🎞 **Plays almost anything** | [LibVLC](https://www.videolan.org/vlc/libvlc.html) decodes MP4, MKV, AVI/DivX/Xvid, WMV, MPEG-2, HEVC, VP9, AV1, AC3/DTS audio and more, using hardware decoding when the TV supports the codec. |
 | ▶️ **Instant playback** | Every launch after setup goes straight to full screen and plays a random video after about 1 s. ▲/▼ switch in 0.2–0.4 s, because the next videos are already loaded. |
-| 🔀 **Shuffle mode** | ▲ or ▼ plays another random video from the *whole* library, whatever folder or file order. |
+| 🔀 **Shuffle mode** | ▼ plays another random video from the *whole* library, whatever folder or file order. ▲ goes back to the previous video. |
 | 📺 **Series mode** | ▶ locks onto the current video's folder. ▲ / ▼ then step through its episodes in order. |
 | 🔖 **Resume** | Each time ▲/▼ switches videos, the spot in the video you left is saved. That video resumes there next time. |
 | 👪 **Parental controls** | Daily watch time, breaks, and bedtime hours, set on the TV behind a parent PIN. When time is up, a resting train replaces the video. |
@@ -95,13 +95,14 @@ The app opens full screen and starts a random video in **shuffle mode**. A small
 
 - **About 1 s to the first picture.** Each time the library loads, the app picks the video for the next start and saves it. On launch it plays that video at once, while the library loads in the background (▲/▼ work as soon as it's in, after about half a second).
 - **Train loading screen.** While a video opens, a full-screen train with a bear driver rolls through the hills instead of a black screen. It fades out when the video starts.
-- **Instant ▲/▼.** While a video plays, the app opens the next videos in the background, muted and paused: the next 5 random picks in shuffle mode, the next 3 and previous 2 episodes in series mode. Switching to one takes 0.2–0.4 s. A video that isn't ready yet starts loading only once the presses stop, so a fast run of ▲/▼ stays smooth. Preloading pauses when the TV is low on memory.
+- **Instant ▲/▼.** While a video plays, the app opens the next videos in the background, muted and paused: 5 videos in shuffle mode (the previous one and the next random picks), the next 3 and previous 2 episodes in series mode. Switching to one takes 0.2–0.4 s. A video that isn't ready yet starts loading only once the presses stop, so a fast run of ▲/▼ stays smooth. Preloading pauses when the TV is low on memory.
 
 <p align="center"><img src="docs/images/diagram-modes.png" width="900" alt="Shuffle mode jumps across the whole library; series mode steps through one folder"></p>
 
 #### Shuffle mode
 
-- ▲ and ▼ both pick **another random video from the entire library**, local and network videos alike.
+- ▼ picks **another random video from the entire library**, local and network videos alike.
+- ▲ goes back to the **previous video**, the one that played before. ▼ then returns the way you came, and after that picks new random videos.
 - A "shuffle bag" makes sure every video plays once before any repeats, and the video that's playing never comes up again straight away.
 - When a video ends, another random one starts.
 
@@ -149,8 +150,8 @@ Software decoding of high-resolution HEVC or AV1 can be too slow on low-end TV b
 
 | Button | Shuffle mode | Series mode |
 |---|---|---|
-| ▲ Up | Random video | Previous episode in folder |
-| ▼ Down | Random video | Next episode in folder |
+| ▲ Up | Previous video | Previous episode in folder |
+| ▼ Down | Another random video | Next episode in folder |
 | ▶ Right | Switch to series mode | (stays in series mode) |
 | ◀ Left | (stays in shuffle mode) | Switch to shuffle mode |
 | OK / Play-Pause | Pause / resume | Pause / resume |

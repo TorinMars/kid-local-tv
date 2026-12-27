@@ -44,12 +44,12 @@ class PlaybackNavigatorTest {
     }
 
     @Test
-    fun shuffleUpAndDownNeverRepeatCurrentAndCoverWholeLibrary() {
+    fun shuffleDownNeverRepeatsCurrentAndCoversWholeLibrary() {
         val nav = PlaybackNavigator(library, Random(42))
         var prev = nav.start()!!
         val seen = mutableSetOf(prev.id)
-        repeat(60) { i ->
-            val next = if (i % 2 == 0) nav.up()!! else nav.down()!!
+        repeat(60) {
+            val next = nav.down()!!
             assertNotEquals(prev.id, next.id)
             seen += next.id
             prev = next
@@ -132,17 +132,131 @@ class PlaybackNavigatorTest {
         }
     }
 
+    // ---- Up in shuffle mode: back to the previous video ----
+
+    @Test
+    fun upWithNoHistoryDoesNothing() {
+        val nav = PlaybackNavigator(library, Random(2))
+        val first = nav.start()!!
+        assertNull(nav.up())
+        assertEquals(first.id, nav.current!!.id)
+    }
+
+    @Test
+    fun downThenUpReturnsToTheFirstVideo() {
+        val nav = PlaybackNavigator(library, Random(2))
+        val first = nav.start()!!
+        nav.down()
+        assertEquals(first.id, nav.up()!!.id)
+        assertNull(nav.up())
+    }
+
+    @Test
+    fun upThenDownReturnsToTheVideoThatWasLeft() {
+        val nav = PlaybackNavigator(library, Random(4))
+        nav.start()
+        val second = nav.down()!!
+        nav.up()
+        assertEquals(second.id, nav.down()!!.id)
+        assertNotEquals(second.id, nav.down()!!.id) // then a new pick
+    }
+
+    @Test
+    fun upUpDownDownWalksBackAndForwardAgain() {
+        val nav = PlaybackNavigator(library, Random(6))
+        val a = nav.start()!!.id
+        val b = nav.down()!!.id
+        val c = nav.down()!!.id
+        nav.preview(5, 0)
+        assertEquals(b, nav.up()!!.id)
+        nav.preview(5, 0)
+        assertEquals(a, nav.up()!!.id)
+        nav.preview(5, 0)
+        assertEquals(b, nav.down()!!.id)
+        assertEquals(c, nav.down()!!.id)
+        assertEquals(b, nav.up()!!.id)
+    }
+
+    @Test
+    fun upAfterAVideoEndsReturnsToIt() {
+        val nav = PlaybackNavigator(library, Random(8))
+        val first = nav.start()!!
+        nav.onVideoEnded()
+        assertEquals(first.id, nav.up()!!.id)
+    }
+
+    @Test
+    fun seriesModeUsesFolderOrderAndFeedsTheHistory() {
+        val nav = PlaybackNavigator(library, Random(3))
+        nav.restore("Bluey/Episode 1.mp4", PlaybackMode.SERIES)
+        assertEquals("Bluey/Episode 2.mp4", nav.down()!!.id)
+        assertEquals("Bluey/Episode 10.mp4", nav.down()!!.id)
+        assertEquals("Bluey/Episode 2.mp4", nav.up()!!.id) // by folder order
+        nav.enterShuffleMode()
+        assertEquals("Bluey/Episode 10.mp4", nav.up()!!.id) // by history
+        assertEquals("Bluey/Episode 2.mp4", nav.up()!!.id)
+        assertEquals("Bluey/Episode 1.mp4", nav.up()!!.id)
+        assertNull(nav.up())
+    }
+
+    @Test
+    fun brokenVideoIsNotKeptInTheHistory() {
+        val nav = PlaybackNavigator(library, Random(9))
+        val first = nav.start()!!
+        nav.down()
+        nav.skipBroken()
+        assertEquals(first.id, nav.up()!!.id)
+        assertNull(nav.up())
+    }
+
+    @Test
+    fun historyKeepsTheLast50Videos() {
+        val nav = PlaybackNavigator(library, Random(10))
+        nav.start()
+        repeat(70) { nav.down() }
+        var steps = 0
+        while (nav.up() != null) steps++
+        assertEquals(50, steps)
+    }
+
+    @Test
+    fun updateLibraryDropsRemovedVideosFromTheHistory() {
+        val nav = PlaybackNavigator(library)
+        nav.restore("Trains/Diesel.mp4", PlaybackMode.SHUFFLE)
+        nav.restore("Loose clip.mp4", PlaybackMode.SHUFFLE)
+        nav.restore("Trains/Steam.mp4", PlaybackMode.SHUFFLE)
+        nav.updateLibrary(VideoLibrary(library.videos.filter { it.id != "Loose clip.mp4" }))
+        assertEquals("Trains/Diesel.mp4", nav.up()!!.id)
+        assertNull(nav.up())
+    }
+
+    @Test
+    fun shufflePreviewHoldsThePreviousVideoSecondWithoutDuplicates() {
+        val nav = PlaybackNavigator(library, Random(12))
+        var previous = nav.start()!!.id
+        repeat(40) {
+            val current = nav.down()!!.id
+            val preview = nav.preview(3, 0).map { it.id }
+            assertEquals(3, preview.size)
+            assertEquals(3, preview.toSet().size)
+            assertFalse(preview.contains(current))
+            assertEquals(previous, preview[1])
+            previous = current
+        }
+        val expected = nav.preview(3, 0)[1].id
+        assertEquals(expected, nav.up()!!.id)
+    }
+
     // ---- preview (used to preload what Up/Down will play) ----
 
     @Test
-    fun shufflePreviewIsExactlyWhatUpAndDownPlayNext() {
+    fun shufflePreviewIsExactlyWhatDownPlaysNext() {
         val nav = PlaybackNavigator(library, Random(7))
         nav.start()
-        repeat(20) { round ->
+        repeat(20) {
             val preview = nav.preview(ahead = 2, behind = 1)
             assertEquals(3, preview.size)
-            // Up and Down both take the next random pick in shuffle mode.
-            val next = if (round % 2 == 0) nav.down()!! else nav.up()!!
+            val next = nav.down()!!
             assertEquals(preview.first().id, next.id)
         }
     }
