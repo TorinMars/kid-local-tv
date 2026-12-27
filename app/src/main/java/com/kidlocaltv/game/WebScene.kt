@@ -20,6 +20,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.kidlocaltv.data.AppPrefs
+import com.kidlocaltv.diag.Journal
 import java.util.Locale
 
 /**
@@ -172,6 +173,7 @@ class WebScene private constructor(private val web: WebView, private val prefs: 
     private fun fail(reason: String) {
         if (failed) return
         failed = true
+        Journal.event("game_failed", "reason" to reason)
         handler.removeCallbacks(timeout)
         onFailed?.invoke(reason)
     }
@@ -215,7 +217,8 @@ class WebScene private constructor(private val web: WebView, private val prefs: 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             rendererGone = true
             release()
-            fail("render process gone")
+            // Crashed by itself, or stopped by the system to free memory.
+            fail(if (detail.didCrash()) "render process gone (crashed)" else "render process gone (killed)")
             return true
         }
     }

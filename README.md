@@ -273,6 +273,36 @@ when focus returns if it was playing before the overlay appeared; a manually pau
 
 ---
 
+## Diagnostic journal
+
+To find out afterwards why the app stopped, it keeps a small record on the device. Nothing is sent anywhere, and there is no screen for it.
+
+- `files/journal.log`: one line per event. App starts (with how the previous run ended), screens opening and closing, `user_leave` (Home, or the app opening another screen), memory warnings, video file names that started or failed, game open / close / failure, and uncaught Java exceptions with their stack trace. It stays under about 200 KB; the older half is dropped when it fills up.
+- `files/heartbeat`: the latest state, rewritten every 30 s: time, screen in front, video file name, free memory and the app's memory.
+
+Only file names are recorded, never folder paths, addresses or logins. Read them from a debug build:
+
+```bash
+adb shell run-as com.kidlocaltv cat files/journal.log
+```
+
+```bash
+adb shell run-as com.kidlocaltv cat files/heartbeat
+```
+
+A line is `date time pid=… up=… event key=value …`, where `up` is the seconds since the device started. In a `start` line, `ended` says how the previous run ended:
+
+| `ended` | Meaning |
+|---|---|
+| `crash` | A Java exception; the `crash` line above has it |
+| `left` | No screen of the app was visible any more (Home, another app, standby), then the process ended |
+| `died_in_front` | The app was still on screen and no exception was recorded: a native crash (LibVLC, WebView), the system stopping it, a force stop or app update, or the TV losing power |
+| `unknown` | Nothing is known, for example on the first run |
+
+`device_restarted=yes` means the TV itself restarted in between.
+
+---
+
 ## Project layout
 
 ```
@@ -294,6 +324,7 @@ app/src/main/java/com/kidlocaltv/
 │   ├── PrefetchInputStream.kt # read-ahead for the loopback stream server
 │   └── NetworkInfo.kt       # TV's LAN address
 ├── data/AppPrefs.kt         # setup flag, library location, saved positions, next start video
+├── diag/                    # the diagnostic journal
 ├── data/KidsStore.kt        # parental rules, watch time, PIN (salted hash)
 ├── game/
 │   ├── GameScene.kt         # what the game screen needs from the picture

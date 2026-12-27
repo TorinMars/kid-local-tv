@@ -26,6 +26,7 @@ import com.kidlocaltv.core.WatchState
 import com.kidlocaltv.data.AppPrefs
 import com.kidlocaltv.data.KidsStore
 import com.kidlocaltv.data.PrefsPositionStore
+import com.kidlocaltv.diag.Journal
 import com.kidlocaltv.server.SmbDirect
 import com.kidlocaltv.server.SmbStreamServer
 import org.videolan.libvlc.LibVLC
@@ -330,6 +331,12 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** The Home key, or another screen on top. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        Journal.event("user_leave", "activity" to "PlayerActivity")
+    }
+
     /** Only matters when the game was left so fast that this screen was never stopped. */
     override fun onResume() {
         super.onResume()
@@ -406,6 +413,7 @@ class PlayerActivity : Activity() {
                 if (player !== mp) return
                 when (event.type) {
                     MediaPlayer.Event.Playing -> {
+                        Journal.videoPlaying(true)
                         consecutiveErrors = 0
                         bufferingView.visibility = View.GONE
                         hideLoadingScreen()
@@ -422,6 +430,7 @@ class PlayerActivity : Activity() {
                     MediaPlayer.Event.Buffering -> bufferingView.visibility =
                         if (event.buffering < 100f && loadingScreen.visibility != View.VISIBLE) View.VISIBLE else View.GONE
                     // Leave LibVLC's callback before starting the next video.
+                    MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> Journal.videoPlaying(false)
                     MediaPlayer.Event.EndReached -> handler.post {
                         if (player !== mp) return@post
                         // A file VLC can't decode sometimes "ends" instantly instead of erroring.
@@ -444,6 +453,7 @@ class PlayerActivity : Activity() {
     private fun releasePlayer(onReleased: Runnable? = null): Boolean {
         val mp = player ?: return false
         player = null
+        Journal.videoPlaying(false)
         mp.setEventListener(null)
         mp.detachViews()
         // stop() can block for seconds on a stuck network read; never wait for it on the main thread.
@@ -491,6 +501,7 @@ class PlayerActivity : Activity() {
     /** [video] is now the one on screen. The same video coming back keeps what it has played. */
     private fun putOnScreen(video: Video) {
         playingVideo = video
+        Journal.videoStarted(video.name)
         if (video.id == countedVideoId) return
         countedVideoId = video.id
         playedMs = 0
@@ -671,6 +682,8 @@ class PlayerActivity : Activity() {
         // now on, and retry the same video that way before counting it as broken.
         val direct = playingDirectSource
         val current = playingVideo ?: navigator.current
+        Journal.videoPlaying(false)
+        Journal.event("video_failed", "file" to current?.name, "native_smb" to (direct != null))
         if (direct != null && current != null) {
             Log.w(TAG, "Native SMB playback failed; streaming this share through the app instead")
             directSmbFailed += direct

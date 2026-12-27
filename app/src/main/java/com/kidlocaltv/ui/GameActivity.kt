@@ -33,6 +33,7 @@ import com.kidlocaltv.core.Verdict
 import com.kidlocaltv.core.WatchState
 import com.kidlocaltv.data.AppPrefs
 import com.kidlocaltv.data.KidsStore
+import com.kidlocaltv.diag.Journal
 import com.kidlocaltv.game.GameScene
 import com.kidlocaltv.game.WebScene
 import kotlin.math.abs
@@ -74,6 +75,8 @@ class GameActivity : Activity() {
     /** Fuel is being used: the game is in front and has the remote. */
     private var driving = false
     private var outOfFuel = false
+    /** Why the game is closing, for the journal; null when it was not one of the known reasons. */
+    private var closeReason: String? = null
     private var lastTickAt = 0L
     private var lastSavedAt = 0L
 
@@ -88,6 +91,7 @@ class GameActivity : Activity() {
             if (SystemClock.elapsedRealtime() - lastSavedAt >= SAVE_EVERY_MS) save()
             when {
                 !rulesAllow() -> {
+                    closeReason = "rules"
                     save()
                     finish()
                 }
@@ -100,6 +104,7 @@ class GameActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Journal.event("game_open")
         kids = KidsStore(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         scene = WebScene.create(this, AppPrefs(this))
@@ -133,6 +138,7 @@ class GameActivity : Activity() {
 
         val picture = scene
         if (picture == null) {
+            Journal.event("game_failed", "reason" to "no WebView")
             fail("no WebView")
         } else {
             picture.onReady = ::showPicture
@@ -146,6 +152,7 @@ class GameActivity : Activity() {
         rules = kids.rules
         watch = kids.state
         if (!rulesAllow() || !KidsGuard.gameAllowed(rules, watch)) {
+            closeReason = "rules"
             finish()
             return
         }
@@ -178,7 +185,21 @@ class GameActivity : Activity() {
         super.onPause()
     }
 
+    /** The Home key, or another screen on top. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        Journal.event("user_leave", "activity" to "GameActivity")
+    }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        closeReason = closeReason ?: "back"
+        super.onBackPressed()
+    }
+
     override fun onDestroy() {
+        Journal.event("game_close", "reason" to (closeReason ?: if (isFinishing) "unknown" else "system"))
         handler.removeCallbacksAndMessages(null)
         pulse?.cancel()
         scene?.release()
@@ -216,6 +237,7 @@ class GameActivity : Activity() {
         if (failed || isFinishing) return
         stopDriving() // saves the fuel used so far
         failed = true
+        closeReason = "failed"
         Log.w("KidGame", "Game unavailable: $reason")
         handler.removeCallbacks(leave)
         pulse?.cancel()
@@ -278,6 +300,7 @@ class GameActivity : Activity() {
     private fun stopForLackOfFuel() {
         driving = false
         outOfFuel = true
+        closeReason = "out_of_fuel"
         save()
         releaseSteering()
         scene?.runOutOfFuel()
