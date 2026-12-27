@@ -118,7 +118,7 @@ Press **▶** while something is playing to switch to series mode for that video
 
 #### The driving game
 
-A video watched to its end fills the truck's fuel tank (10 minutes of driving by default), and a *Press Back to drive* badge shows. **Back** then opens a very simple 3D driving game: the road goes on by itself, the child steers, changes vehicle, honks and collects stars. Driving uses up the fuel and counts as watch time. When the tank is empty the vehicle rolls to a stop and the app returns to the videos; **Back** earlier keeps the fuel left. Breaks, bedtime and the daily limit close the game as they stop videos. The chosen vehicle is remembered.
+A video watched to its end fills the truck's fuel tank (10 minutes of driving by default), and a *Press Back to drive* badge shows. **Back** then opens a very simple 3D driving game: the road goes on by itself, the child steers, changes vehicle, honks and knocks the toy cars ahead off the road. Driving uses up the fuel and counts as watch time. When the tank is empty the vehicle rolls to a stop and the app returns to the videos; **Back** earlier keeps the fuel left. Breaks, bedtime and the daily limit close the game as they stop videos. The chosen vehicle is remembered.
 
 ### 4. Resume where you left off
 

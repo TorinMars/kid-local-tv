@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>开车游戏原型 · Kid Local TV</title>
-<meta name="claude:search" content="A playable prototype of a very simple 3D driving game for a small child, inside a pretend TV video player. The player steers left or right, switches between a dump truck, an excavator, a low-bed trailer and a tanker, honks the horn and collects stars. Bright toy-like low-poly scenery with a dark page around the screen.">
+<meta name="claude:search" content="A playable prototype of a very simple 3D driving game for a small child, inside a pretend TV video player. The player steers left or right, switches between a dump truck, an excavator, a low-bed trailer and a tanker, honks the horn and knocks the toy cars ahead off the road. Bright toy-like low-poly scenery with a dark page around the screen.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script>
 /* Two modes. Preview: the page with a pretend video and remote. TV: only the game, driven by the
@@ -64,7 +64,7 @@
   #fuel { left:2.5%; top:4%; display:flex; align-items:center; gap:.5em; }
   #fuelBar { width:18cqw; min-width:70px; height:.9em; border-radius:999px; background:#3A4255; overflow:hidden; }
   #fuelFill { display:block; height:100%; width:100%; border-radius:999px; background:#4CD964; }
-  #starCount { right:2.5%; top:4%; }
+  #hitCount { right:2.5%; top:4%; }
   #vname { position:absolute; left:0; right:0; top:15%; text-align:center; font-weight:900; font-size:32px; font-size:max(22px,7cqw); color:#fff; text-shadow:0 3px 0 #2E3440,0 0 12px rgba(0,0,0,.45); pointer-events:none; }
   #banner { position:absolute; left:6%; right:6%; top:36%; text-align:center; background:rgba(16,19,26,.9); border:3px solid var(--accent); border-radius:16px; padding:4% 2%; font-weight:900; font-size:18px; font-size:max(15px,4cqw); }
   #noGl { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:20px; }
@@ -89,7 +89,7 @@
   html.tv-mode .page { max-width:none; margin:0; padding:0; }
   html.tv-mode .stage { display:block; }
   html.tv-mode .tv { position:fixed; left:0; top:0; width:100%; height:100%; border:0; border-radius:0; background:#6EC1F0; }
-  html.tv-mode #starCount { right:48px; top:27px; font-size:28px; }
+  html.tv-mode #hitCount { right:48px; top:27px; font-size:28px; }
   html.tv-mode #vname { top:17%; font-size:64px; font-size:7vw; }
 </style>
 </head>
@@ -107,7 +107,7 @@
       </div>
       <div id="gameLayer" class="hidden">
         <div class="pill" id="fuel"><span>⛽</span><span id="fuelBar"><i id="fuelFill"></i></span></div>
-        <div class="pill" id="starCount">⭐ 0</div>
+        <div class="pill" id="hitCount">💥 0</div>
         <div id="vname" class="hidden"></div>
         <div id="banner" class="hidden">⛽ 没油啦！看完一个视频再来加油</div>
       </div>
@@ -176,10 +176,21 @@ const CFG = {
   ACTION_LEN: 1.6,          // s
   POP_LEN: 0.35,            // s
   NAME_TIME: 1.5,           // s
-  STAR_FIRST: 40,           // m
-  STAR_STEP: 42.5,          // m, plus jitter below: spacing is 35..50 m
-  STAR_JITTER: 7.5,
-  STAR_REACH: 2.0,          // m sideways, generous
+  CAR_FIRST: 32,            // m, the first road car
+  CAR_GAP: 30,              // m, plus jitter below: spacing is 26..34 m
+  CAR_JITTER: 7.5,
+  CAR_PACE: 0.3,            // road cars drive at this share of the vehicle's speed
+  CAR_REACH: 2.4,           // m sideways, centre to centre: they touch
+  CAR_GONE: 24,             // m behind: a car this far back is out of every view
+  JOLT_LEN: 0.25,           // s, small hop of the vehicle after a hit
+  FLIGHT: 0.9,              // s, the wrecked car in the air
+  BOUNCE: 0.25,             // s
+  ARC: 2.8,                 // m high
+  THROW: 17,                // m along the road, hit from behind
+  THROW_SIDE: 6,            // m along the road, hit while alongside
+  REST_X: 7.05,             // m from the middle of the road: the wreck lies here
+  HALF_WIDTH: 1.55,         // m, half the vehicle's width, for keeping the wreck clear of it
+  MAX_WRECKS: 4,
   CAM_FOV: 50,
   CAM_NEAR: 1,
   CAM_FAR: 320,
@@ -191,7 +202,7 @@ const CFG = {
   CAM_PITCH_DEG: 16,
   FOG_START: 90,
   FOG_END: 300,
-  ENGINE_VOLUME: 0.045,     // quiet: clearly below the star, horn and switch sounds
+  ENGINE_VOLUME: 0.045,     // quiet: clearly below the crash, horn and switch sounds
   ENGINE_HZ: 65,            // base pitch
   ENGINE_PITCH: [1, 0.86, 0.93, 1.08]   // per vehicle: the excavator is the lowest
 };
@@ -202,7 +213,8 @@ const PAL = {
   tyre:'#252A33', red:'#E53935', blue:'#1E88E5', yellow:'#FFC107', yellowDark:'#E0A100', lamp:'#FFF59D',
   white:'#FFFFFF', window:'#B3E5FC', hub:'#CFD6E0', grey:'#8B95A5', silver:'#DCE2EA', silverDark:'#AAB4C2',
   asphalt:'#4A505C', shoulder:'#C9BFA6', shoulder2:'#BBB096', brown:'#8D5A3B', brownDark:'#6E442C',
-  orange:'#FF8F1F', green:'#2EAD5B', cream:'#FFF1D6', pink:'#FF8A80', purple:'#8E6FD8', shadow:'#10131A'
+  orange:'#FF8F1F', green:'#2EAD5B', cream:'#FFF1D6', pink:'#FF8A80', purple:'#8E6FD8', shadow:'#10131A',
+  soot:'#22252C', smoke:'#474C57'
 };
 
 /* =====================================================================
@@ -525,6 +537,66 @@ function tanker() {
 const VEHICLES = [dumpTruck(), excavator(), lowBed(), tanker()];
 
 /* =====================================================================
+   Road cars: small toy cars ahead, facing forward like the vehicle (their back faces the camera).
+   Each intact car is one mesh; a wrecked one is another mesh without wheels.
+   ===================================================================== */
+const CAR_COLOURS = ['red', 'blue', 'green', 'orange', 'purple', 'pink'];
+const CAR_SHAPES = [
+  // small car: 2.1 wide, 4.4 long, 1.7 high
+  { half:2.2, wheelX:0.9, wheelZ:1.35, wheelR:0.42 },
+  // small van: a little longer and higher
+  { half:2.45, wheelX:0.92, wheelZ:1.6, wheelR:0.45 }
+];
+function carWheelParts(x, y, z, r) {
+  return [ C('tyre', x, y, z, r, 0.32, 'x', 8), B('hub', x + Math.sign(x || 1)*0.17, y, z, 0.05, r*0.8, r*0.8) ];
+}
+function carParts(shape, colour) {
+  const s = CAR_SHAPES[shape], end = s.half - 0.1;
+  const wheels = [];
+  for (const x of [-s.wheelX, s.wheelX]) for (const z of [-s.wheelZ, s.wheelZ]) wheels.push(...carWheelParts(x, s.wheelR, z, s.wheelR));
+  const common = [
+    B('dark', 0, 0.55, end + 0.06, 2.0, 0.22, 0.14), B('dark', 0, 0.55, -end - 0.04, 2.0, 0.22, 0.14),
+    B('red', -0.72, 0.86, end + 0.02, 0.4, 0.24, 0.08), B('red', 0.72, 0.86, end + 0.02, 0.4, 0.24, 0.08),
+    B('white', 0, 0.82, end + 0.02, 0.6, 0.18, 0.06),
+    B('lamp', -0.66, 0.86, -end - 0.02, 0.36, 0.2, 0.08), B('lamp', 0.66, 0.86, -end - 0.02, 0.36, 0.2, 0.08)
+  ];
+  if (shape === 0) return wheels.concat(common, [
+    B(colour, 0, 0.74, 0, 2.0, 0.64, 4.2),
+    P(colour, 0, 1.84, [[-0.95,1.04],[1.75,1.04],[1.48,1.7],[-0.35,1.7]]),
+    B('window', 0, 1.39, 1.64, 1.52, 0.46, 0.07, [-22,0,0]),
+    B('window', -0.93, 1.37, 0.55, 0.05, 0.42, 1.45), B('window', 0.93, 1.37, 0.55, 0.05, 0.42, 1.45)
+  ]);
+  return wheels.concat(common, [
+    B(colour, 0, 0.82, 0, 2.05, 0.74, 4.7),
+    P(colour, 0, 1.98, [[-1.75,1.19],[2.35,1.19],[2.3,2.1],[-1.15,2.1]]),
+    B('white', 0, 2.13, 0.6, 1.6, 0.08, 2.8),
+    B('window', 0, 1.7, 2.34, 1.6, 0.5, 0.06),
+    B('dark', 0, 1.25, 2.36, 0.07, 0.34, 0.04),
+    B('window', -1.0, 1.66, 0.45, 0.05, 0.5, 2.5), B('window', 1.0, 1.66, 0.45, 0.05, 0.5, 2.5)
+  ]);
+}
+// Crumpled and lower: bonnet folded up, roof dented, sooty patches, dark windows, no wheels.
+function wreckParts(shape, colour) {
+  const van = shape === 1, h = van ? 0.3 : 0, end = CAR_SHAPES[shape].half - 0.1;
+  return [
+    B(colour, 0, 0.42, 0.55, 2.0, 0.6, end*2 - 1.2, [2,0,3]),
+    B('dark', 0, 0.3, -end + 0.55, 1.8, 0.4, 1.0, [0,7,-5]),
+    B(colour, 0.1, 1.05, -end + 0.55, 1.75, 0.12, 1.25, [48,0,7]),
+    P(colour, 0, 1.82, [[-0.75,0.7],[end - 0.3,0.7],[end - 0.55,1.18 + h],[-0.3,1.12 + h]]),
+    B(colour, -0.05, 1.22 + h, 0.05, 1.7, 0.12, 0.85, [15,0,-5]),
+    B(colour, 0.05, 1.21 + h, end - 0.95, 1.7, 0.12, 0.85, [-16,0,6]),
+    B('dark', 0, 0.96 + h/2, end - 0.38, 1.4, 0.34, 0.08, [-24,0,4]),
+    B('dark', -0.93, 0.93 + h/2, 0.45, 0.06, 0.28 + h, 1.1, [0,0,-4]), B('dark', 0.93, 0.93 + h/2, 0.45, 0.06, 0.28 + h, 1.1, [0,0,4]),
+    B('soot', 0.45, 0.74, end - 0.55, 0.7, 0.05, 0.6, [2,25,3]),
+    B('soot', -0.3, 1.3 + h, 0.25, 0.8, 0.05, 0.55, [8,-20,-4]),
+    B('soot', -1.01, 0.45, -0.1, 0.05, 0.42, 0.9, [12,0,0]),
+    B('soot', 0.35, 1.13, -end + 0.5, 0.65, 0.05, 0.55, [48,0,7]),
+    B('red', -0.72, 0.5, end - 0.03, 0.38, 0.2, 0.1, [0,0,14]), B('red', 0.75, 0.42, end - 0.03, 0.38, 0.2, 0.1, [0,0,-9]),
+    B('dark', 0.1, 0.18, end + 0.02, 1.9, 0.18, 0.14, [0,0,-8])
+  ];
+}
+
+/* =====================================================================
    Scenery prefabs (built once, placed by a function of the segment index)
    ===================================================================== */
 const PREFABS = {
@@ -597,19 +669,66 @@ const Game = {
       external: !!saved.external,    // TV mode: the app owns the fuel and closes the game
       vehicle: mod(saved.vehicle | 0, VEHICLES.length),
       fuel: Math.max(0, Math.min(CFG.FUEL_FULL, +saved.fuel || 0)),
-      stars: saved.stars | 0,
+      wrecked: saved.wrecked | 0,
       videoIndex: 0, videoT: 0,
       s: 0, x: 0, vx: 0, speed: CFG.SPEED, yaw: 0, lean: 0, time: 0,
       tapLeft: 0, tapRight: 0, tapSize: 1,
       actionT: -1, popT: -1, nameT: 0, emptyT: -1,
-      nextStar: 0, sparkles: [],
+      nextCar: 0, hit: {}, wrecks: [], joltT: -1,
       events: []
     };
     if (g.mode === 'game' && g.fuel <= 0) g.mode = 'video';
     return g;
   },
-  starDistance(k) { return CFG.STAR_FIRST + k * CFG.STAR_STEP + (hash(k, 901) - 0.5) * CFG.STAR_JITTER; },
-  starX(k) { return (Math.floor(hash(k, 902) * 3) - 1) * CFG.LANE; },
+  // Road cars are pure functions of the car's number k and the distance s driven by the vehicle.
+  carDistance(k, s) { return CFG.CAR_FIRST + k * CFG.CAR_GAP + (hash(k, 901) - 0.5) * CFG.CAR_JITTER + CFG.CAR_PACE * s; },
+  carX(k) { return (Math.floor(hash(k, 902) * 3) - 1) * CFG.LANE; },
+  carShape(k) { return hash(k, 903) < 0.65 ? 0 : 1; },
+  carColour(k) { return Math.floor(hash(k, 904) * CAR_COLOURS.length); },
+
+  // The vehicle has reached car k: it is thrown to the roadside, away from the vehicle.
+  wreckCar(g, k, ahead) {
+    const v = VEHICLES[g.vehicle], shape = Game.carShape(k), half = CAR_SHAPES[shape].half;
+    const x0 = Game.carX(k), d0 = g.s + ahead, off = x0 - g.x;
+    let side = Math.sign(off);
+    if (Math.abs(off) < 0.3) side = Math.sign(x0) || (hash(k, 905) < 0.5 ? -1 : 1);
+    const fromBehind = ahead > v.front + half - 1.6;
+    let dRest = d0 + (fromBehind ? CFG.THROW : CFG.THROW_SIDE);
+    // lamp posts stand every 36 m: keep the wreck 3 m away
+    const post = Math.round(dRest / 36) * 36;
+    if (Math.abs(dRest - post) < 3) dRest = post + (dRest < post ? -3 : 3);
+    const w = {
+      k, shape, colour: Game.carColour(k), x0, d0, dRest, side, fromBehind, t: 0, extra: 0,
+      restYaw: (hash(k, 906) < 0.5 ? -1 : 1) * (8 + 12 * hash(k, 907)) * DEG,
+      restRoll: (hash(k, 908) < 0.5 ? -1 : 1) * (6 + 4 * hash(k, 909)) * DEG,
+      x: x0, d: d0, y: 0, yaw: 0, roll: 0
+    };
+    g.wrecks.push(w);
+    if (g.wrecks.length > CFG.MAX_WRECKS) g.wrecks.shift();
+    g.hit[k] = true;
+    g.wrecked++;
+    g.joltT = 0;
+    g.events.push('crash');
+  },
+  // Flight, bounce and rest. The wreck is pushed outward so that it never runs through the vehicle.
+  moveWreck(g, w, dt) {
+    w.t += dt;
+    const u = Math.min(1, w.t / CFG.FLIGHT), e = 1 - (1 - u) * (1 - u);
+    const hop = Math.min(1, Math.max(0, (w.t - CFG.FLIGHT) / CFG.BOUNCE));
+    w.d = w.d0 + (w.dRest - w.d0) * e;
+    w.y = 4 * CFG.ARC * u * (1 - u) + 1.4 * hop * (1 - hop) + 0.12 * u;
+    w.yaw = (w.side * Math.PI * 4 + w.restYaw) * e;
+    w.roll = w.side * 0.7 * Math.sin(u * Math.PI * 2) + w.restRoll * u;
+    const path = w.x0 + (w.side * CFG.REST_X - w.x0) * e;
+    const v = VEHICLES[g.vehicle], half = CAR_SHAPES[w.shape].half;
+    const c = Math.abs(Math.cos(w.yaw)), s = Math.abs(Math.sin(w.yaw));
+    const alongZ = c * half + s * 1.1, alongX = c * 1.1 + s * half, ahead = w.d - g.s;
+    let need = 0;
+    if (ahead - alongZ < v.front + 0.2 && ahead + alongZ > v.front - v.length - 0.2)
+      need = Math.max(0, CFG.HALF_WIDTH + alongX + 0.1 - w.side * (path - g.x)) * Math.min(1, w.t / 0.14);
+    w.extra = Math.max(need, w.extra - 14 * dt);
+    w.x = path + w.side * w.extra;
+  },
 
   enterGame(g) {
     g.mode = 'game';
@@ -692,24 +811,40 @@ const Game = {
     if (g.popT >= 0) { g.popT += dt; if (g.popT >= CFG.POP_LEN) g.popT = -1; }
     if (g.nameT > 0) g.nameT -= dt;
 
-    // stars: decided when the star reaches the front of the vehicle
-    const front = VEHICLES[g.vehicle].front;
-    while (Game.starDistance(g.nextStar) - g.s <= front) {
-      const x = Game.starX(g.nextStar);
-      if (Math.abs(x - g.x) <= CFG.STAR_REACH && Game.starDistance(g.nextStar) - g.s > -8) {
-        g.stars++;
-        g.sparkles.push({ x, ahead: front, t: 0 });
-        g.events.push('ding');
-      } else {
-        // a missed star keeps floating past the vehicle
-        g.sparkles.push({ x, ahead: front, t: 0, missed: true });
-      }
-      g.nextStar++;
+    // road cars: any intact car that overlaps the vehicle is wrecked
+    const v = VEHICLES[g.vehicle], rear = v.length - v.front;
+    while (Game.carDistance(g.nextCar, g.s) - g.s < -CFG.CAR_GONE) { delete g.hit[g.nextCar]; g.nextCar++; }
+    for (let k = g.nextCar; ; k++) {
+      const ahead = Game.carDistance(k, g.s) - g.s, half = CAR_SHAPES[Game.carShape(k)].half;
+      if (ahead - half > v.front) break;
+      if (g.hit[k] || ahead + half < -rear || Math.abs(Game.carX(k) - g.x) > CFG.CAR_REACH) continue;
+      Game.wreckCar(g, k, ahead);
     }
-    for (const p of g.sparkles) { p.t += dt; if (p.missed) p.ahead -= g.speed * dt; }
-    g.sparkles = g.sparkles.filter(p => p.t < (p.missed ? 1.6 : 0.6));
+    if (g.joltT >= 0) { g.joltT += dt; if (g.joltT >= CFG.JOLT_LEN) g.joltT = -1; }
+    for (const w of g.wrecks) Game.moveWreck(g, w, dt);
+    const camBack = CFG.CAM_BACK + v.length * CFG.CAM_BACK_PER_M;
+    g.wrecks = g.wrecks.filter(w => w.d - g.s > -(camBack + 4));
   }
 };
+
+// A smoke puff: a round shape inside a bigger one, so that the edge is fainter than the middle.
+function puffMesh() {
+  const t = (1 + Math.sqrt(5)) / 2;
+  const unit = p => { const l = Math.hypot(p[0], p[1], p[2]); return [p[0]/l, p[1]/l, p[2]/l]; };
+  const V = [[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(unit);
+  const F = [[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],
+    [3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  const mb = MeshBuilder.create();
+  const mid = (a, b) => unit([a[0]+b[0], a[1]+b[1], a[2]+b[2]]);
+  for (const r of [0.68, 1]) {
+    for (const f of F) {
+      const a = V[f[0]], b = V[f[1]], c = V[f[2]], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+      for (const tri of [[a,ab,ca],[ab,b,bc],[ca,bc,c],[ab,bc,ca]])
+        MeshBuilder.face(mb, tri.map(p => [p[0]*r, p[1]*r, p[2]*r]), 'smoke', mid(mid(tri[0], tri[1]), tri[2]));
+    }
+  }
+  return mb;
+}
 
 /* =====================================================================
    Renderer: all GL calls
@@ -847,18 +982,19 @@ const Renderer = {
     }
     this.blades = this.partsMesh(blades);
 
-    const star = MeshBuilder.create(), pts = [];
-    for (let i = 0; i < 10; i++) {
-      const a = Math.PI/2 + i * Math.PI / 5, r = i % 2 ? 0.42 : 0.95;
-      pts.push([Math.cos(a)*r, Math.sin(a)*r]);
+    // Road cars: all meshes are made once.
+    this.cars = CAR_SHAPES.map((shape, i) => CAR_COLOURS.map(c => this.partsMesh(carParts(i, c))));
+    this.wrecks = CAR_SHAPES.map((shape, i) => CAR_COLOURS.map(c => this.partsMesh(wreckParts(i, c))));
+    this.looseWheel = this.partsMesh(carWheelParts(0, 0, 0, 0.42));
+    this.loosePanels = CAR_COLOURS.map(c => this.partsMesh([ B(c, 0, 0, 0, 1.0, 0.1, 0.75), B('soot', 0.15, 0.06, 0.1, 0.45, 0.04, 0.35) ]));
+    const shards = [];
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2, r = i % 2 ? 0.6 : 1.0;
+      shards.push(B(['orange','yellow','white'][i % 3], Math.cos(a)*r, Math.sin(a)*r, (i % 3 - 1)*0.25,
+        0.36, 0.1, 0.1, [0, 0, a / DEG]));
     }
-    for (let i = 0; i < 10; i++) {
-      const p = pts[i], q = pts[(i+1) % 10];
-      MeshBuilder.face(star, [[0,0,0.3],[p[0],p[1],0.1],[q[0],q[1],0.1]], 'yellow', [0,0,1]);
-      MeshBuilder.face(star, [[0,0,-0.3],[p[0],p[1],-0.1],[q[0],q[1],-0.1]], 'yellow', [0,0,-1]);
-      MeshBuilder.face(star, [[p[0],p[1],0.1],[q[0],q[1],0.1],[q[0],q[1],-0.1],[p[0],p[1],-0.1]], 'yellowDark', [p[0]+q[0], p[1]+q[1], 0]);
-    }
-    this.star = this.mesh(star);
+    this.shards = this.partsMesh(shards);
+    this.puff = this.mesh(puffMesh());
 
     // Soft shadow: five nested rounded rectangles of size 1 x 1.
     this.shadows = [1.0, 0.95, 0.9, 0.85, 0.8].map(k => {
@@ -916,6 +1052,37 @@ const Renderer = {
     if (node.scale) { m = Mat4.scale(m, node.scale, node.scale, node.scale); ground = null; }
     if (node.mesh) this.draw(node.mesh, m, a.glow);
     for (const c of node.children) this.drawNode(c, m, ground, g);
+  },
+  // Four wheels and three panels on falling paths, gone within 1.2 s.
+  drawLoose(w, g) {
+    const t = w.t;
+    for (let i = 0; i < 7; i++) {
+      const h = hash(w.k * 7 + i, 920), h2 = hash(w.k * 7 + i, 921), side = i % 2 ? 1 : -1;
+      const y = 0.8 + (6 + 4.5 * h2) * t - 8 * t * t;
+      if (y < 0.1) continue;
+      const x = w.x0 + side * (0.8 + (2.5 + 5 * h) * t);
+      const d = w.d0 + (i < 2 || i === 4 ? -0.8 : 0.8) + (10 + 11 * hash(w.k * 7 + i, 922)) * t;
+      let m = Mat4.translate(Mat4.identity(), x, y, g.s - d);
+      m = Mat4.rotateX(Mat4.rotateY(m, h * 6 + side * 7 * t), (5 + 7 * h2) * t);
+      this.draw(i < 4 ? this.looseWheel : this.loosePanels[w.colour], m, 0.1);
+    }
+  },
+  // Soft dark puffs rising from the resting wrecks, one blended draw each.
+  drawSmoke(g, back) {
+    const gl = this.gl, U = this.prog, PERIOD = 1.2;
+    gl.enable(gl.BLEND); gl.depthMask(false);
+    for (const w of g.wrecks) {
+      const since = w.t - CFG.FLIGHT, z = g.s - w.d;
+      if (since < 0 || z > back) continue;
+      for (let i = 0; i < 4; i++) {
+        const q = mod(since + i * PERIOD / 4, PERIOD) / PERIOD, size = 0.65 + 1.0 * q;   // all four at once
+        gl.uniform1f(U.uAlpha, 0.62 * Math.min(1, q * 6, since * 6) * (1 - 0.85 * q));
+        let m = Mat4.translate(Mat4.identity(), w.x + w.side * 0.5 * q + 0.25 * Math.sin(i * 2.4), 1.5 + 3.4 * q, z + 0.3 * Math.cos(i * 2.4));
+        this.draw(this.puff, Mat4.scale(Mat4.rotateY(m, i * 1.3), size, size, size), 1);
+      }
+    }
+    gl.disable(gl.BLEND); gl.depthMask(true);
+    gl.uniform1f(U.uAlpha, 1);
   },
   popScale(g) {
     if (g.popT < 0) return 1;
@@ -985,7 +1152,7 @@ const Renderer = {
     // 3. road markings
     gl.disable(gl.DEPTH_TEST);
     this.draw(this.marks, at(0, 0, slide), 0.8);
-    // 4. vehicle shadow
+    // 4. vehicle and car shadows
     const pop = this.popScale(g);
     let ground = Mat4.translate(I, g.x, 0, 0);
     ground = Mat4.rotateY(ground, g.yaw);
@@ -995,6 +1162,19 @@ const Renderer = {
     gl.uniform1f(U.uAlpha, 0.08);
     const sm = Mat4.scale(Mat4.translate(ground, 0, 0, v.shadow[2]), v.shadow[0]*1.18, 1, v.shadow[1]*1.06);
     for (const s of this.shadows) this.draw(s, sm, 1);
+    gl.uniform1f(U.uAlpha, 0.28);
+    const carShadow = (x, z, yaw, shape, size) => {
+      const m = Mat4.rotateY(at(x, 0, z), yaw);
+      this.draw(this.shadows[2], Mat4.scale(m, 2.6 * size, 1, CAR_SHAPES[shape].half * 2.3 * size), 1);
+    };
+    const cars = [];                                    // intact cars in view: number, x, z
+    for (let k = g.nextCar; ; k++) {
+      const ahead = Game.carDistance(k, g.s) - g.s;
+      if (ahead > 220) break;
+      if (!g.hit[k]) cars.push(k, Game.carX(k), -ahead);
+    }
+    for (let i = 0; i < cars.length; i += 3) carShadow(cars[i+1], cars[i+2], 0, Game.carShape(cars[i]), 1);
+    for (const w of g.wrecks) carShadow(w.x, g.s - w.d, w.yaw, w.shape, 1 - w.y * 0.12);
     gl.disable(gl.BLEND); gl.depthMask(true);
     gl.uniform1f(U.uAlpha, 1);
 
@@ -1029,23 +1209,28 @@ const Renderer = {
     body = Mat4.rotateY(body, g.yaw);
     body = Mat4.translate(body, 0, Math.sin(g.time * 11) * 0.035 * (g.speed / CFG.SPEED), 0);
     body = Mat4.rotateZ(body, g.lean);
+    if (g.joltT >= 0) {                  // small hop and nose-up, turning about the back end
+      const jolt = Math.sin(g.joltT / CFG.JOLT_LEN * Math.PI), rear = v.length - v.front;
+      body = Mat4.translate(body, 0, 0.09 * jolt, rear);
+      body = Mat4.translate(Mat4.rotateX(body, 2.2 * DEG * jolt), 0, 0, -rear);
+    }
     body = Mat4.scale(body, pop, pop, pop);
     this.drawNode(v.root, body, ground, g);
 
-    // 6. stars and sparkles
-    const spin = g.time * 3;
-    const starAt = (x, y, z, s, turn) => this.draw(this.star, Mat4.scale(Mat4.rotateY(at(x, y, z), turn), s, s, s), 0.55);
-    for (let k = g.nextStar; Game.starDistance(k) - g.s < 220; k++) {
-      starAt(Game.starX(k), 2.0 + Math.sin(g.time * 3 + k) * 0.15, g.s - Game.starDistance(k), 1.05, spin);
-    }
-    for (const p of g.sparkles) {
-      if (p.missed) { starAt(p.x, 2.0, -p.ahead, 1.05, spin); continue; }
-      const q = p.t / 0.6;
-      for (let i = 0; i < 8; i++) {
-        const a = i / 8 * Math.PI * 2;
-        starAt(g.x + Math.cos(a) * (0.6 + 3 * q), 3.4 + Math.sin(a) * (0.6 + 2.4 * q), -p.ahead * 0.3, 0.55 * (1 - q), spin * 2);
+    // 6. road cars, wrecks and what flies off them
+    for (let i = 0; i < cars.length; i += 3)
+      this.draw(this.cars[Game.carShape(cars[i])][Game.carColour(cars[i])], at(cars[i+1], 0, cars[i+2]), 0);
+    for (const w of g.wrecks) {
+      let m = Mat4.rotateY(at(w.x, w.y + 0.7, g.s - w.d), w.yaw);
+      m = Mat4.translate(Mat4.rotateZ(m, w.roll), 0, -0.7, 0);
+      this.draw(this.wrecks[w.shape][w.colour], m, 0.08);
+      if (w.t < 1.2) this.drawLoose(w, g);
+      if (w.t < 0.25) {                  // short burst of shards at the hit point
+        const q = w.t / 0.25, size = 1.0 + 2.4 * q;
+        this.draw(this.shards, Mat4.scale(Mat4.rotateZ(at(w.x0, 2.3, g.s - w.d0 - CFG.SPEED * w.t), q), size, size, size * (1 - q)), 0.9);
       }
     }
+    this.drawSmoke(g, back);
   }
 };
 
@@ -1083,7 +1268,32 @@ const Sound = {
     } catch (e) { /* stay silent */ }
   },
   horn() { this.tone(370, 0, 0.16, 'square', 0.12); this.tone(466, 0, 0.16, 'square', 0.09); this.tone(370, 0.19, 0.17, 'square', 0.12); this.tone(466, 0.19, 0.17, 'square', 0.09); },
-  ding() { this.tone(988, 0, 0.18, 'sine', 0.2); this.tone(1319, 0.09, 0.3, 'sine', 0.2); },
+  // A soft, funny crash: a low thump, a short crunch of noise and two small falling clanks.
+  noise: null,
+  crunch(len, vol) {
+    try {
+      const c = this.ctx;
+      if (!c) return;
+      if (!this.noise) {
+        this.noise = c.createBuffer(1, Math.round(c.sampleRate * len), c.sampleRate);
+        const data = this.noise.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      }
+      const t = c.currentTime, src = c.createBufferSource(), filter = c.createBiquadFilter(), g = c.createGain();
+      src.buffer = this.noise;
+      filter.type = 'lowpass'; filter.frequency.value = 1400;
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      src.connect(filter); filter.connect(g); g.connect(c.destination);
+      src.start(t);
+    } catch (e) { /* stay silent */ }
+  },
+  crash() {
+    this.tone(110, 0, 0.25, 'sine', 0.32, 45);
+    this.crunch(0.3, 0.2);
+    this.tone(620, 0.13, 0.09, 'triangle', 0.1, 420);
+    this.tone(470, 0.25, 0.12, 'triangle', 0.08, 300);
+  },
   pop() { this.tone(220, 0, 0.14, 'triangle', 0.25, 700); },
   empty() { this.tone(330, 0, 0.3, 'triangle', 0.18, 220); this.tone(220, 0.32, 0.45, 'triangle', 0.18, 140); },
   // Engine hum: two low, slightly detuned oscillators, a low-pass filter and a slow tremor.
@@ -1154,7 +1364,7 @@ const UI = {
       if (e === 'locked') this.toast('🚚 看完一个视频，才能给卡车加油', 3);
       else if (e === 'videoDone') this.toast('🚚 加满油啦！按返回键去开车', 4);
       else if (e === 'horn') Sound.horn();
-      else if (e === 'ding') Sound.ding();
+      else if (e === 'crash') Sound.crash();
       else if (e === 'pop') Sound.pop();
       else if (e === 'empty') Sound.empty();
     }
@@ -1164,10 +1374,10 @@ const UI = {
   // TV mode: touch the page only when something changed, for the slow TV.
   syncTv() {
     const g = this.game, name = g.nameT > 0 && g.emptyT < 0 ? vehicleName(g.vehicle) : '';
-    const key = g.stars + '|' + name;
+    const key = g.wrecked + '|' + name;
     if (key === this.tvShown) return;
     this.tvShown = key;
-    $('starCount').textContent = '⭐ ' + g.stars;
+    $('hitCount').textContent = '💥 ' + g.wrecked;
     $('vname').textContent = name;
     this.show('vname', name !== '');
     this.show('gameLayer', true);
@@ -1185,7 +1395,7 @@ const UI = {
       const f = g.fuel / CFG.FUEL_FULL;
       $('fuelFill').style.width = (f * 100).toFixed(1) + '%';
       $('fuelFill').style.background = f < 0.1 ? '#E53935' : f < 0.3 ? '#FF8F1F' : '#4CD964';
-      $('starCount').textContent = '⭐ ' + g.stars;
+      $('hitCount').textContent = '💥 ' + g.wrecked;
       $('vname').textContent = vehicleName(g.vehicle);
       this.show('vname', g.nameT > 0 && g.emptyT < 0);
       this.show('banner', g.emptyT >= 0);
@@ -1397,7 +1607,7 @@ const TvControl = {
     this.fpsPrev = now;
     if (now - this.fpsFrom < 5000) return;
     console.log('fps avg=' + (this.frames * 1000 / (now - this.fpsFrom)).toFixed(1) + ' min=' + (1000 / this.slowest).toFixed(1) +
-      ' size=' + $('gl').width + 'x' + $('gl').height);
+      ' size=' + $('gl').width + 'x' + $('gl').height + ' wrecks=' + UI.game.wrecked);
     this.fpsFrom = now; this.frames = 0; this.slowest = 0;
   },
   bindKeys() {
@@ -1494,7 +1704,7 @@ if (BOOT.tv) {
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) hot.snapshot(() => {
     const g = UI.game;
-    return g ? { mode: g.mode, vehicle: g.vehicle, fuel: g.fuel, stars: g.stars } : {};
+    return g ? { mode: g.mode, vehicle: g.vehicle, fuel: g.fuel, wrecked: g.wrecked } : {};
   });
   if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
 }
