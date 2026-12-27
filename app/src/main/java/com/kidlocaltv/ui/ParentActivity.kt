@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.kidlocaltv.R
+import com.kidlocaltv.core.KidsGuard
 import com.kidlocaltv.core.KidsRules
 import com.kidlocaltv.core.Verdict
 import com.kidlocaltv.data.KidsStore
@@ -26,8 +27,9 @@ import java.util.Date
  * The parent's screen, opened from the player by holding OK or pressing Menu.
  *
  * First a 4-digit PIN (chosen here the first time), entered with the D-pad or the number keys.
- * Then the settings: daily watch time, breaks, bedtime, extra time now, the manage screen and
- * changing the PIN. Every change is saved at once; the player applies it when it comes back.
+ * Then the settings: daily watch time, breaks, bedtime, the driving game, extra time or game fuel
+ * now, the manage screen and changing the PIN. Every change is saved at once; the player applies it
+ * when it comes back.
  */
 class ParentActivity : Activity() {
 
@@ -190,6 +192,7 @@ class ParentActivity : Activity() {
     private var watchedText: TextView? = null
     private var limitText: TextView? = null
     private var extraText: TextView? = null
+    private var gameLeftText: TextView? = null
     private var meter: MeterView? = null
 
     /**
@@ -205,7 +208,7 @@ class ParentActivity : Activity() {
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(48), dp(28), dp(48), dp(20))
+            setPadding(dp(48), dp(20), dp(48), dp(12))
         }
 
         // Header: title on the left, live status on the right.
@@ -232,11 +235,12 @@ class ParentActivity : Activity() {
         meter = MeterView(this).also { meterColumn.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, dp(14))) }
         val meterTexts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         limitText = text("", 15f, muted = true).also { meterTexts.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+        gameLeftText = text("", 15f).also { meterTexts.addView(it) }
         extraText = text("", 15f).apply { setTextColor(getColor(R.color.accent)) }.also { meterTexts.addView(it) }
         meterColumn.addView(meterTexts, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
         todayRow.addView(meterColumn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         today.addView(todayRow)
-        page.addView(today, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
+        page.addView(today, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
 
         // Actions: one row of buttons.
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -248,6 +252,12 @@ class ParentActivity : Activity() {
             kids.resetToday()
             refreshAll()
         }
+        val fuel = actionButton(actions, getString(R.string.parent_game_fill)) {
+            kids.fillGame()
+            refreshAll()
+        }
+        // Does nothing while the game is off.
+        refreshers += { fuel.alpha = if (kids.rules.gameMinutes == 0) 0.45f else 1f }
         actionButton(actions, getString(R.string.parent_manage)) {
             startActivity(SetupActivity.intent(this, manage = true))
             finish()
@@ -255,7 +265,7 @@ class ParentActivity : Activity() {
         actionButton(actions, getString(R.string.parent_sources)) { startActivity(SourcesActivity.intent(this)) }
         actionButton(actions, getString(R.string.parent_change_pin)) { showPin(Stage.CREATE, null) }
         actionButton(actions, getString(R.string.parent_back)) { finish() }
-        page.addView(actions, LinearLayout.LayoutParams(MATCH_PARENT, dp(54)).apply { topMargin = dp(18) })
+        page.addView(actions, LinearLayout.LayoutParams(MATCH_PARENT, dp(54)).apply { topMargin = dp(12) })
 
         // Two cards of settings, side by side.
         val cards = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -266,6 +276,8 @@ class ParentActivity : Activity() {
         choice(time, R.string.parent_break_length, BREAK_LENGTH_CHOICES, { it.breakLengthMin }, ::minutes,
             dimWhen = { it.breakEveryMin == 0 }) { r, v -> r.copy(breakLengthMin = v) }
         time.addView(text(getString(R.string.parent_break_note), 14f, muted = true), params(top = 8, start = 16))
+        choice(time, R.string.parent_game, GAME_CHOICES, { it.gameMinutes }, ::minutes) { r, v -> r.copy(gameMinutes = v) }
+        time.addView(text(getString(R.string.parent_game_note), 14f, muted = true), params(top = 8, start = 16))
         cards.addView(time, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
 
         val bed = card()
@@ -278,10 +290,10 @@ class ParentActivity : Activity() {
             dimWhen = { !it.bedtimeOn }) { r, v -> r.copy(bedtimeEndMin = v) }
         bed.addView(text(getString(R.string.parent_bedtime_note), 14f, muted = true), params(top = 8, start = 16))
         cards.addView(bed, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(24) })
-        page.addView(cards, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
+        page.addView(cards, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
 
         page.addView(text(getString(R.string.parent_keys), 15f, muted = true).apply { gravity = Gravity.CENTER },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
 
         val scroll = ScrollView(this).apply { isFillViewport = true }
         scroll.addView(page)
@@ -304,7 +316,14 @@ class ParentActivity : Activity() {
             limitText?.text = getString(R.string.parent_no_limit)
             meter?.set(-1f)
         }
-        val parentUntil = kids.state.parentUntil
+        val state = kids.state
+        gameLeftText?.text = if (KidsGuard.gameAllowed(rules, state)) {
+            val left = minOf(state.gameLeftMs, KidsGuard.tankMs(rules))
+            getString(R.string.parent_game_left, ((left + KidsGuard.MINUTE - 1) / KidsGuard.MINUTE).toInt())
+        } else {
+            ""
+        }
+        val parentUntil = state.parentUntil
         extraText?.text = if (parentUntil > now) getString(R.string.parent_extra_until, timeOf(parentUntil)) else ""
 
         val (label, color) = when (val v = kids.verdict(now)) {
@@ -384,13 +403,14 @@ class ParentActivity : Activity() {
         TextView(this, null, 0, R.style.TvButton).apply {
             id = View.generateViewId()
             text = label
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            maxLines = 1
             gravity = Gravity.CENTER
             isFocusable = true
             isClickable = true
             setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener { onClick() }
-            bar.addView(this, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply {
+            bar.addView(this, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT, 1f).apply {
                 if (!first) marginStart = dp(12)
             })
         }
@@ -473,6 +493,7 @@ class ParentActivity : Activity() {
         private val BREAK_EVERY_CHOICES = listOf(0, 10, 15, 20, 30, 45, 60)
         private val BREAK_LENGTH_CHOICES = listOf(5, 10, 15, 20, 30)
         private val TIME_CHOICES = (0 until 24 * 60 step 15).toList()
+        private val GAME_CHOICES = listOf(0, 5, 10, 15, 20, 30)
 
         fun intent(context: Context): Intent = Intent(context, ParentActivity::class.java)
     }

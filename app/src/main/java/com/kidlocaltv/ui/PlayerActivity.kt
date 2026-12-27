@@ -43,7 +43,11 @@ import org.videolan.libvlc.util.VLCVideoLayout
  *  - Left               switch back to shuffle mode
  *  - OK / Play-Pause    pause or resume
  *  - Hold OK, or Menu   parent screen (PIN): limits, bedtime, manage videos
- *  - Back               does nothing: the player is the kids' home screen
+ *  - Back               the driving game, once it is earned; otherwise nothing (the player is the
+ *                       kids' home screen)
+ *
+ * A video watched to its end fills the game's fuel ([KidsGuard.videoFinished]); while there is
+ * fuel a badge at the top right says that Back opens [GameActivity].
  *
  * Parental rules ([KidsGuard]): watch time is counted while a video plays. When a break, bedtime
  * or the daily limit applies, the player stops and shows the resting train until it is over.
@@ -91,6 +95,15 @@ class PlayerActivity : Activity() {
     private lateinit var hintText: TextView
     private lateinit var pausedIcon: View
     private lateinit var toastText: TextView
+    private lateinit var gameBadge: View
+
+    /** The video [playedMs] counts for, and how long that video has really played. */
+    private var countedVideoId: String? = null
+    private var playedMs = 0L
+    /** Its length as last reported while playing (0: unknown); the player may not know it after the end. */
+    private var countedLengthMs = 0L
+    /** The game is open: it owns the watch state now, so the copy here must not be saved over it. */
+    private var inGame = false
 
     private var libVlc: LibVLC? = null
     private var streamServer: SmbStreamServer? = null
@@ -166,6 +179,7 @@ class PlayerActivity : Activity() {
         hintText = findViewById(R.id.overlay_hint)
         pausedIcon = findViewById(R.id.paused_icon)
         toastText = findViewById(R.id.toast)
+        gameBadge = findViewById(R.id.game_badge)
 
         // The window shows straight away, with the train; the library and LibVLC load in the
         // background (onStart).
@@ -182,6 +196,7 @@ class PlayerActivity : Activity() {
         super.onStart()
         if (isFinishing) return
         started = true
+        inGame = false
         rules = kids.rules
         watch = kids.state
         lastTickAt = SystemClock.elapsedRealtime()
@@ -314,13 +329,26 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** Only matters when the game was left so fast that this screen was never stopped. */
+    override fun onResume() {
+        super.onResume()
+        if (!inGame) return
+        inGame = false
+        rules = kids.rules
+        watch = kids.state
+        lastTickAt = SystemClock.elapsedRealtime()
+        checkRules()
+    }
+
     override fun onStop() {
         started = false
         focusPausedPlayer = null
         loadGeneration++ // a load still running finishes into nothing
         if (::navigator.isInitialized) saveCurrentPosition()
-        countWatching()
-        kids.state = watch
+        if (!inGame) {
+            countWatching()
+            kids.state = watch
+        }
         pendingPlay = null
         preloader.clear()
         releasePlayer()
@@ -397,7 +425,13 @@ class PlayerActivity : Activity() {
                         if (player !== mp) return@post
                         // A file VLC can't decode sometimes "ends" instantly instead of erroring.
                         val instant = SystemClock.elapsedRealtime() - startedAt < 1_500 && mp.length <= 0
-                        if (instant) onVideoFailed() else onVideoEnded()
+                        if (instant) {
+                            onVideoFailed()
+                        } else {
+                            // Here, not in onVideoEnded: it counts even when that has nothing to do.
+                            earnGameFuel()
+                            onVideoEnded()
+                        }
                     }
                     MediaPlayer.Event.EncounteredError -> handler.post { if (player === mp) onVideoFailed() }
                 }
@@ -436,12 +470,12 @@ class PlayerActivity : Activity() {
         val mp = player ?: return
         val prepared = buildMedia(video)
         if (prepared == null) {
-            playingVideo = video
+            putOnScreen(video)
             onVideoFailed()
             return
         }
         playingDirectSource = prepared.directSource
-        playingVideo = video
+        putOnScreen(video)
         mp.media = prepared.media
         prepared.media.release()
         bufferingView.visibility = View.GONE
@@ -451,6 +485,15 @@ class PlayerActivity : Activity() {
         paused = false
         pausedIcon.visibility = View.GONE
         showOverlay()
+    }
+
+    /** [video] is now the one on screen. The same video coming back keeps what it has played. */
+    private fun putOnScreen(video: Video) {
+        playingVideo = video
+        if (video.id == countedVideoId) return
+        countedVideoId = video.id
+        playedMs = 0
+        countedLengthMs = 0
     }
 
     /**
@@ -475,7 +518,7 @@ class PlayerActivity : Activity() {
         listenAsCurrent(mp)
         player = mp
         playingDirectSource = warm.directSource
-        playingVideo = video
+        putOnScreen(video)
         paused = false
         pausedIcon.visibility = View.GONE
         showOverlay()
@@ -689,6 +732,8 @@ class PlayerActivity : Activity() {
         lastTickAt = nowElapsed
         val mp = player ?: return
         if (resting || paused || !mp.isPlaying) return
+        playedMs += delta
+        mp.length.takeIf { it > 0 }?.let { countedLengthMs = it }
         val now = System.currentTimeMillis()
         watch = KidsGuard.watched(rules, watch, delta, now, KidsStore.dayOf(now))
         if (nowElapsed - lastSavedAt >= SAVE_EVERY_MS) {
@@ -709,6 +754,35 @@ class PlayerActivity : Activity() {
             if (!resting) startRest()
             showRest(verdict, now)
         }
+        updateGameBadge()
+    }
+
+    // ---- the driving game ----
+
+    /** The video on screen reached its end. */
+    private fun earnGameFuel() {
+        val filled = KidsGuard.videoFinished(rules, watch, playedMs, countedLengthMs)
+        // The end is used up: if the same video plays again, it has to earn again.
+        playedMs = 0
+        if (filled == watch) return
+        watch = filled
+        kids.state = watch
+        updateGameBadge()
+        showToast(getString(R.string.game_ready), GAME_TOAST_MS)
+    }
+
+    private fun updateGameBadge() {
+        gameBadge.visibility = if (!resting && KidsGuard.gameAllowed(rules, watch)) View.VISIBLE else View.GONE
+    }
+
+    /** The game comes on top; the video continues when the child returns, as after the parent screen. */
+    private fun openGame() {
+        saveCurrentPosition()
+        countWatching()
+        kids.state = watch
+        inGame = true
+        continueCurrentOnStart = true
+        startActivity(GameActivity.intent(this))
     }
 
     private fun startRest() {
@@ -764,10 +838,19 @@ class PlayerActivity : Activity() {
 
     // ---- remote control ----
 
-    /** Back does nothing: this is the kids' home screen, and leaving it would open the TV's own. */
+    /**
+     * Back opens the driving game when there is fuel. It never leaves this screen: this is the kids'
+     * home screen, and leaving it would open the TV's own.
+     */
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (!resting && ::navigator.isInitialized && player != null) showOverlay()
+        if (resting) return
+        if (KidsGuard.gameAllowed(rules, watch)) {
+            openGame()
+            return
+        }
+        if (rules.gameMinutes > 0) showToast(getString(R.string.game_locked), GAME_TOAST_MS)
+        if (::navigator.isInitialized && player != null) showOverlay()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -892,12 +975,12 @@ class PlayerActivity : Activity() {
             .start()
     }
 
-    private fun showToast(message: String) {
+    private fun showToast(message: String, durationMs: Long = TOAST_MS) {
         toastText.text = message
         toastText.animate().cancel()
         toastText.alpha = 1f
         handler.removeCallbacks(hideToast)
-        handler.postDelayed(hideToast, TOAST_MS)
+        handler.postDelayed(hideToast, durationMs)
     }
 
     private companion object {
@@ -935,6 +1018,8 @@ class PlayerActivity : Activity() {
         const val GUARD_TICK_MS = 1_000L
         const val SAVE_EVERY_MS = 15_000L
         const val TOAST_MS = 2_000L
+        /** The game's messages are longer: someone may have to read them out to the child. */
+        const val GAME_TOAST_MS = 4_000L
         const val SEEK_MS = 10_000L
     }
 }

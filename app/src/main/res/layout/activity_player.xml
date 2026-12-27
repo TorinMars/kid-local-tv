@@ -91,6 +91,25 @@
         android:src="@drawable/ic_pause"
         android:visibility="gone" />
 
+    <!-- The driving game is fuelled up: Back opens it. -->
+    <TextView
+        android:id="@+id/game_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="@dimen/safe_v"
+        android:layout_marginEnd="@dimen/safe_h"
+        android:background="@drawable/chip_shuffle"
+        android:paddingStart="14dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="4dp"
+        android:text="@string/game_badge"
+        android:textColor="#1B1300"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- Parental rules: break time, bedtime, or no time left today. Covers everything. -->
     <FrameLayout
         android:id="@+id/rest_screen"

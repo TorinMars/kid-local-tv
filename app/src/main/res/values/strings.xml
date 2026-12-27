@@ -114,4 +114,14 @@
     <string name="parent_reset_today">↺ Reset today</string>
     <string name="parent_sources">Network folders</string>
     <string name="parent_keys">▲ ▼ move   ·   ◀ ▶ change a value   ·   OK select</string>
+    <string name="parent_game">Driving game per video</string>
+    <string name="parent_game_note">A video watched to the end fuels the game for this long. Game time counts as watch time.</string>
+    <string name="parent_game_fill">⛽ Fuel game now</string>
+    <string name="parent_game_left">"🚚 %1$d min of driving left   "</string>
+
+    <!-- Driving game (also in values-zh) -->
+    <string name="game_badge">"🚚  Press Back to drive"</string>
+    <string name="game_ready">🚚 The truck is fuelled up! Press Back to drive.</string>
+    <string name="game_locked">🚚 Watch a video to the end to fuel up the truck.</string>
+    <string name="game_out_of_fuel">⛽ Out of fuel! Watch a video to fill up.</string>
 </resources>

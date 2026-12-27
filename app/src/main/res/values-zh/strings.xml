@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What the child sees of the driving game. -->
+    <string name="game_badge">"🚚  按返回键开车"</string>
+    <string name="game_ready">🚚 加满油啦！按返回键去开车</string>
+    <string name="game_locked">🚚 看完一个视频，才能给卡车加油</string>
+    <string name="game_out_of_fuel">⛽ 没油啦！看完一个视频再来加油</string>
+</resources>

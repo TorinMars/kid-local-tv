@@ -27,6 +27,7 @@ class KidsStore(context: Context) {
             bedtimeOn = prefs.getBoolean("bedtime_on", false),
             bedtimeStartMin = prefs.getInt("bedtime_start", 20 * 60 + 30),
             bedtimeEndMin = prefs.getInt("bedtime_end", 7 * 60),
+            gameMinutes = prefs.getInt("game_minutes", 10),
         )
         set(r) {
             prefs.edit()
@@ -36,6 +37,7 @@ class KidsStore(context: Context) {
                 .putBoolean("bedtime_on", r.bedtimeOn)
                 .putInt("bedtime_start", r.bedtimeStartMin)
                 .putInt("bedtime_end", r.bedtimeEndMin)
+                .putInt("game_minutes", r.gameMinutes)
                 .apply()
         }
 
@@ -47,6 +49,7 @@ class KidsStore(context: Context) {
             breakUntil = prefs.getLong("break_until", 0),
             lastWatchAt = prefs.getLong("last_watch", 0),
             parentUntil = prefs.getLong("parent_until", 0),
+            gameLeftMs = prefs.getLong("game_left", 0),
         )
         set(s) {
             prefs.edit()
@@ -56,6 +59,7 @@ class KidsStore(context: Context) {
                 .putLong("break_until", s.breakUntil)
                 .putLong("last_watch", s.lastWatchAt)
                 .putLong("parent_until", s.parentUntil)
+                .putLong("game_left", s.gameLeftMs)
                 .apply()
         }
 
@@ -74,6 +78,11 @@ class KidsStore(context: Context) {
 
     fun resetToday(now: Long = System.currentTimeMillis()) {
         state = KidsGuard.resetToday(state, dayOf(now))
+    }
+
+    /** A parent fills the driving game's tank now. */
+    fun fillGame() {
+        state = KidsGuard.fillGame(rules, state)
     }
 
     fun watchedTodayMs(now: Long = System.currentTimeMillis()): Long =
