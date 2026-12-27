@@ -22,6 +22,7 @@ Everything is set up on the TV with the remote, including the network folder; a 
 | 📺 **Episodes** | ◀ / ▶ go to the previous / next episode in the current video's folder. When a video ends, the next episode starts. |
 | 🔖 **Resume** | Each time ▲/▼ switches videos, the spot in the video you left is saved. That video resumes there next time. |
 | 👪 **Parental controls** | Daily watch time, breaks, and bedtime hours, set on the TV behind a parent PIN. When time is up, a resting train replaces the video. |
+| 🚚 **Driving game** | A video watched to its end earns a few minutes of driving a dump truck, excavator, low-bed truck or tanker with the remote. |
 | 🚂 **Train loading screen** | While a video opens, a full-screen train rolls by instead of a black screen. |
 
 <p align="center"><img src="docs/images/diagram-flow.png" width="900" alt="Setup flow: first launch shows an address, add videos from a phone, later launches play immediately"></p>
@@ -112,6 +113,10 @@ The app opens full screen and starts a random video. A small card shows the titl
 - The **next episode in the same folder** starts automatically. After the last episode, the folder starts again from the first.
 - A video that is alone in its folder is followed by a random video.
 
+#### The driving game
+
+A video watched to its end fills the truck's fuel tank (10 minutes of driving by default), and a *Press Back to drive* badge shows. **Back** then opens a very simple 3D driving game: the road goes on by itself, the child steers, changes vehicle, honks and collects stars. Driving uses up the fuel and counts as watch time. When the tank is empty the vehicle rolls to a stop and the app returns to the videos; **Back** earlier keeps the fuel left. Breaks, bedtime and the daily limit close the game as they stop videos. The chosen vehicle is remembered.
+
 ## Remote control
 
 
@@ -122,9 +127,21 @@ The app opens full screen and starts a random video. A small card shows the titl
 | ▶ Right | Next episode in the same folder |
 | OK / Play-Pause | Pause / resume |
 | **Hold OK** or Menu | Open **Parent settings** (PIN) |
-| Back | Does nothing (this is the kids' home screen) |
+| Back | Opens the driving game once it is earned; otherwise stays on this screen (the kids' home screen) |
 | Channel ▲▼, ⏮ ⏭ | Same as ▲▼ |
 | ⏪ ⏩ | Seek −/+ 10 s |
+
+Inside the driving game:
+
+| Button | Action |
+|---|---|
+| ◀ / ▶ | Steer (hold) |
+| ▲ / ▼, Channel ▲▼ | Next / previous vehicle |
+| OK | Horn, and the vehicle does its action |
+| Menu | Open **Parent settings** (PIN) |
+| Back | Back to the videos; the fuel left is kept |
+
+A game controller or steering wheel can steer too.
 
 <p align="center"><img src="docs/images/tv-paused.png" width="640" alt="Paused playback"></p>
 
@@ -150,6 +167,8 @@ The **Parent settings** screen shows:
 | Bedtime, starts / ends | For example 20:30 to 07:00. The train sleeps under the moon until bedtime ends. |
 | ＋ 15 min now | Lets the child watch 15 more minutes, whatever the rules say (it also ends a break). That time counts for the day, but not towards the next break. |
 | ↺ Reset today | Starts today over: 0 minutes watched, and no break due or running. Bedtime still applies. |
+| Driving game per video | Off, or 5 to 30 min of driving for each video watched to its end (default 10). |
+| ⛽ Fuel game now | A parent fills the tank without a video. |
 | Change PIN | Choose a new PIN. |
 
 While a rest screen is up, the remote does nothing except **hold OK / Menu** for the parent. A forgotten PIN is reset by clearing the app's data (*Settings → Apps → Kid Local TV → Clear data*); that also removes the saved shares and positions.
@@ -247,17 +266,24 @@ app/src/main/java/com/kidlocaltv/
 │   └── NetworkInfo.kt       # TV's LAN address
 ├── data/AppPrefs.kt         # setup flag, library location, saved positions, next start video
 ├── data/KidsStore.kt        # parental rules, watch time, PIN (salted hash)
+├── game/
+│   ├── GameScene.kt         # what the game screen needs from the picture
+│   └── WebScene.kt          # the game page in a WebView
 └── ui/
     ├── PlayerActivity.kt    # launcher, LibVLC full-screen player, remote handling
     ├── SetupActivity.kt     # first run + "Manage videos"
     ├── SourcesActivity.kt   # add / rescan / remove network folders on the TV
     ├── ParentActivity.kt    # PIN, parental settings
+    ├── GameActivity.kt      # driving game: fuel, rules, remote keys
     ├── VlcEngine.kt         # one LibVLC for the process; players released in the background
     ├── TrainLoadingView.kt  # the train scene: loading, break, night
     ├── Preloader.kt         # keeps the next videos ready for instant Up/Down
     └── QrCode.kt
 app/src/main/assets/web/index.html   # the web page
+app/src/main/assets/game/index.html  # the driving game
 ```
+
+The driving game is one self-contained WebGL page (no libraries, no network) shown in a WebView; the app owns the fuel, the rules and the remote keys. Open `app/src/main/assets/game/index.html` in a desktop browser for a preview with a pretend video and an on-screen remote, or add `#tv=1` for the game alone, driven with the keyboard. Because old TVs cannot update their WebView, keep the page's script to ES2015. The game needs a system WebView with WebGL; without one the app says so and returns to the videos.
 
 Run the unit tests:
 

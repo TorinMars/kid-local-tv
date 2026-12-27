@@ -17,6 +17,11 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SETUP_COMPLETE, false)
         set(value) = prefs.edit().putBoolean(KEY_SETUP_COMPLETE, value).apply()
 
+    /** The vehicle last driven in the game. */
+    var gameVehicle: Int
+        get() = prefs.getInt(KEY_GAME_VEHICLE, 0)
+        set(value) = prefs.edit().putInt(KEY_GAME_VEHICLE, value).apply()
+
     /** Videos are stored in app-specific storage, so no storage permission is needed. */
     val libraryRoot: File
         get() = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "library").apply { mkdirs() }
@@ -72,6 +77,7 @@ class AppPrefs(context: Context) {
 
     companion object {
         private const val KEY_SETUP_COMPLETE = "setup_complete"
+        private const val KEY_GAME_VEHICLE = "game_vehicle"
         private const val KEY_START_ID = "start_id"
         private const val KEY_START_FOLDER = "start_folder"
         private const val KEY_START_NAME = "start_name"

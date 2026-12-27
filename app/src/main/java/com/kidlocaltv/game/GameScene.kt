@@ -10,6 +10,12 @@ interface GameScene {
     /** What goes on screen. */
     val view: View
 
+    /** The picture is there. Called on the main thread, at most once. */
+    var onReady: (() -> Unit)?
+
+    /** The game cannot run, before or after [onReady]. Called on the main thread, at most once. */
+    var onFailed: ((reason: String) -> Unit)?
+
     fun resume()
 
     fun pause()
@@ -24,4 +30,7 @@ interface GameScene {
 
     /** The tank is empty: roll to a stop. */
     fun runOutOfFuel()
+
+    /** Frees the picture; the scene cannot be used afterwards. */
+    fun release()
 }

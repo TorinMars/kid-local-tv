@@ -124,4 +124,5 @@
     <string name="game_ready">🚚 The truck is fuelled up! Press Back to drive.</string>
     <string name="game_locked">🚚 Watch a video to the end to fuel up the truck.</string>
     <string name="game_out_of_fuel">⛽ Out of fuel! Watch a video to fill up.</string>
+    <string name="game_unavailable">😕 The driving game cannot run on this TV</string>
 </resources>

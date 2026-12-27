@@ -1,5 +1,8 @@
 package com.kidlocaltv.ui
 
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -10,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.InputDevice
@@ -27,9 +31,10 @@ import com.kidlocaltv.core.KidsGuard
 import com.kidlocaltv.core.KidsRules
 import com.kidlocaltv.core.Verdict
 import com.kidlocaltv.core.WatchState
+import com.kidlocaltv.data.AppPrefs
 import com.kidlocaltv.data.KidsStore
 import com.kidlocaltv.game.GameScene
-import com.kidlocaltv.game.PlaceholderScene
+import com.kidlocaltv.game.WebScene
 import kotlin.math.abs
 
 /**
@@ -37,7 +42,7 @@ import kotlin.math.abs
  *
  * Remote controls:
  *  - Left / Right       steer while held
- *  - Up / Down          previous / next vehicle
+ *  - Up / Down          next / previous vehicle
  *  - OK                 horn
  *  - Back               back to the videos; the fuel left is kept
  *  - Menu               parent screen (PIN)
@@ -45,11 +50,20 @@ import kotlin.math.abs
  * Driving uses up the fuel and counts as watch time ([KidsGuard.played]). The game closes by itself
  * when the tank is empty, or when a break, bedtime or the daily limit applies (the player then
  * shows its rest screen).
+ *
+ * Fuel is only used once the picture is there. If the game cannot run on this device, a message
+ * shows for a moment and the screen closes.
  */
 class GameActivity : Activity() {
 
     private lateinit var kids: KidsStore
-    private lateinit var scene: GameScene
+    /** Null when this device cannot create the picture. */
+    private var scene: GameScene? = null
+    private lateinit var root: FrameLayout
+    private lateinit var loading: View
+    private var pulse: ObjectAnimator? = null
+    private var ready = false
+    private var failed = false
     private lateinit var fuelBar: FuelBar
     private lateinit var banner: View
 
@@ -88,10 +102,12 @@ class GameActivity : Activity() {
         super.onCreate(savedInstanceState)
         kids = KidsStore(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        scene = PlaceholderScene(this)
+        scene = WebScene.create(this, AppPrefs(this))
 
-        val root = FrameLayout(this).apply { setBackgroundResource(R.color.bg) }
-        root.addView(scene.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root = FrameLayout(this).apply { setBackgroundColor(WebScene.SKY) }
+        scene?.let { root.addView(it.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        loading = loadingView()
+        root.addView(loading, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         val hud = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -114,6 +130,14 @@ class GameActivity : Activity() {
         }
         root.addView(banner, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         setContentView(root)
+
+        val picture = scene
+        if (picture == null) {
+            fail("no WebView")
+        } else {
+            picture.onReady = ::showPicture
+            picture.onFailed = ::fail
+        }
     }
 
     override fun onStart() {
@@ -131,7 +155,7 @@ class GameActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        scene.resume()
+        scene?.resume()
         if (hasWindowFocus()) startDriving()
     }
 
@@ -150,19 +174,67 @@ class GameActivity : Activity() {
         resumed = false
         releaseSteering()
         stopDriving()
-        scene.pause()
+        scene?.pause()
         super.onPause()
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        pulse?.cancel()
+        scene?.release()
         super.onDestroy()
+    }
+
+    // ---- loading and failure ----
+
+    private fun loadingView(): View {
+        val truck = text("🚚", 72f)
+        pulse = ObjectAnimator.ofPropertyValuesHolder(
+            truck,
+            PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.25f),
+            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.25f),
+        ).apply {
+            duration = PULSE_MS
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            start()
+        }
+        return FrameLayout(this).apply {
+            setBackgroundColor(WebScene.SKY)
+            addView(truck, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        }
+    }
+
+    private fun showPicture() {
+        ready = true
+        pulse?.cancel()
+        loading.visibility = View.GONE
+        if (resumed && hasWindowFocus()) startDriving()
+    }
+
+    private fun fail(reason: String) {
+        if (failed || isFinishing) return
+        stopDriving() // saves the fuel used so far
+        failed = true
+        Log.w("KidGame", "Game unavailable: $reason")
+        handler.removeCallbacks(leave)
+        pulse?.cancel()
+        loading.visibility = View.GONE
+        banner.visibility = View.GONE
+        scene?.view?.visibility = View.GONE
+        val message = text(getString(R.string.game_unavailable), 30f).apply {
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.overlay_bg)
+            setPadding(dp(36), dp(20), dp(36), dp(20))
+        }
+        root.addView(message, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        handler.postDelayed(leave, UNAVAILABLE_MS)
     }
 
     // ---- fuel and rules ----
 
     private fun startDriving() {
-        if (driving || outOfFuel || isFinishing) return
+        if (!ready || failed || driving || outOfFuel || isFinishing) return
         driving = true
         lastTickAt = SystemClock.elapsedRealtime()
         lastSavedAt = lastTickAt
@@ -208,7 +280,7 @@ class GameActivity : Activity() {
         outOfFuel = true
         save()
         releaseSteering()
-        scene.runOutOfFuel()
+        scene?.runOutOfFuel()
         banner.visibility = View.VISIBLE
         handler.postDelayed(leave, OUT_OF_FUEL_MS)
     }
@@ -221,14 +293,14 @@ class GameActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_LEFT -> if (firstPress) { leftHeld = true; steer() }
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (firstPress) { rightHeld = true; steer() }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP ->
-                if (firstPress && !outOfFuel) scene.switchVehicle(-1)
+                if (firstPress && !stopped()) scene?.switchVehicle(1)
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN ->
-                if (firstPress && !outOfFuel) scene.switchVehicle(1)
+                if (firstPress && !stopped()) scene?.switchVehicle(-1)
             // No long-press action: a child holds the horn.
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
-            KeyEvent.KEYCODE_SPACE -> if (firstPress && !outOfFuel) scene.honk()
+            KeyEvent.KEYCODE_SPACE -> if (firstPress && !stopped()) scene?.honk()
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS ->
-                if (firstPress && !outOfFuel) startActivity(ParentActivity.intent(this))
+                if (firstPress && !stopped()) startActivity(ParentActivity.intent(this))
             // Back finishes, the default.
             else -> return super.onKeyDown(keyCode, event)
         }
@@ -257,9 +329,9 @@ class GameActivity : Activity() {
     }
 
     private fun steer() {
-        if (outOfFuel) return
+        if (stopped()) return
         val keys = (if (rightHeld) 1f else 0f) - (if (leftHeld) 1f else 0f)
-        scene.setSteer(if (leftHeld || rightHeld) keys else stick)
+        scene?.setSteer(if (leftHeld || rightHeld) keys else stick)
     }
 
     /** A key released while another screen has the remote is never reported. */
@@ -267,8 +339,11 @@ class GameActivity : Activity() {
         leftHeld = false
         rightHeld = false
         stick = 0f
-        scene.setSteer(0f)
+        scene?.setSteer(0f)
     }
+
+    /** The remote no longer drives: the tank is empty or the game cannot run. */
+    private fun stopped() = outOfFuel || failed
 
     // ---- helpers ----
 
@@ -311,6 +386,8 @@ class GameActivity : Activity() {
         private const val TICK_MS = 1_000L
         private const val SAVE_EVERY_MS = 15_000L
         private const val OUT_OF_FUEL_MS = 4_000L
+        private const val UNAVAILABLE_MS = 3_000L
+        private const val PULSE_MS = 600L
         private const val DEAD_ZONE = 0.15f
         private const val ORANGE_BELOW = 0.3f
         private const val RED_BELOW = 0.1f

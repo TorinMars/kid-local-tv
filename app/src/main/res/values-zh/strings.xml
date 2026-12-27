@@ -5,4 +5,5 @@
     <string name="game_ready">🚚 加满油啦！按返回键去开车</string>
     <string name="game_locked">🚚 看完一个视频，才能给卡车加油</string>
     <string name="game_out_of_fuel">⛽ 没油啦！看完一个视频再来加油</string>
+    <string name="game_unavailable">😕 这台电视玩不了开车游戏</string>
 </resources>

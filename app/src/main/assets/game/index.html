@@ -1,0 +1,1413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>开车游戏原型 · Kid Local TV</title>
+<meta name="claude:search" content="A playable prototype of a very simple 3D driving game for a small child, inside a pretend TV video player. The player steers left or right, switches between a dump truck, an excavator, a low-bed trailer and a tanker, honks the horn and collects stars. Bright toy-like low-poly scenery with a dark page around the screen.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+/* Two modes. Preview: the page with a pretend video and remote. TV: only the game, driven by the
+   app (window.KidTv) or by "tv=1" in the address. Runs before the first paint.
+   TV mode must run on an old WebView: ES2015 syntax only, in every script of this page. */
+(function () {
+  var params = {};
+  (location.search.slice(1) + '&' + location.hash.slice(1)).split('&').forEach(function (part) {
+    var i = part.indexOf('=');
+    if (i > 0) params[part.slice(0, i)] = part.slice(i + 1);
+  });
+  var tv = !!window.KidTv || params.tv === '1';
+  var sent = {};
+  // Calls window.KidTv.<name> if the app is there.
+  function call(name, value) {
+    try {
+      if (!window.KidTv) return;
+      if (value === undefined) window.KidTv[name](); else window.KidTv[name](value);
+    } catch (e) { console.log('KidTv.' + name + ': ' + e); }
+  }
+  window.kidBoot = {
+    tv: tv,
+    params: params,
+    call: call,
+    ready: function () { if (!sent.ready && !sent.failed) { sent.ready = true; call('ready'); } },
+    failed: function (reason) {
+      if (sent.failed) return;
+      sent.failed = true;
+      console.log('failed: ' + reason);
+      call('failed', String(reason));
+    }
+  };
+  if (tv) {
+    document.documentElement.className = 'tv-mode';
+    window.onerror = function (message, source, line) {
+      if (!sent.ready) window.kidBoot.failed(message + ' (line ' + line + ')');
+    };
+  }
+})();
+</script>
+<style>
+  :root { --bg:#10131A; --text:#EEF1F7; --accent:#FFB627; --panel:#1A1F2B; --line:#2C3446; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; line-height:1.6; }
+  .page { max-width:1264px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:0 0 12px; color:var(--accent); }
+  .stage { display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:center; }
+  .tv { position:relative; width:min(100%,960px); aspect-ratio:16/9; background:#000; border-radius:12px; overflow:hidden; border:3px solid var(--line); outline:none; container-type:inline-size; user-select:none; -webkit-user-select:none; }
+  .tv:focus { border-color:var(--accent); }
+  .tv canvas { position:absolute; left:0; top:0; width:100%; height:100%; display:block; }
+  .hidden { display:none !important; }
+  .pill { position:absolute; background:rgba(16,19,26,.72); border-radius:999px; font-weight:700; white-space:nowrap; font-size:14px; font-size:max(11px,2.4cqw); padding:.25em .8em; }
+  #videoLabel { left:2.5%; top:4%; }
+  #badge { right:2.5%; top:4%; background:var(--accent); color:#10131A; }
+  #toast { left:50%; bottom:12%; transform:translateX(-50%); font-size:max(12px,3cqw); max-width:96%; }
+  .progress { position:absolute; left:3%; right:3%; bottom:4%; height:1.4%; min-height:4px; background:rgba(16,19,26,.5); border-radius:999px; overflow:hidden; }
+  .progress i { display:block; height:100%; width:0; background:var(--accent); }
+  #fuel { left:2.5%; top:4%; display:flex; align-items:center; gap:.5em; }
+  #fuelBar { width:18cqw; min-width:70px; height:.9em; border-radius:999px; background:#3A4255; overflow:hidden; }
+  #fuelFill { display:block; height:100%; width:100%; border-radius:999px; background:#4CD964; }
+  #starCount { right:2.5%; top:4%; }
+  #vname { position:absolute; left:0; right:0; top:15%; text-align:center; font-weight:900; font-size:32px; font-size:max(22px,7cqw); color:#fff; text-shadow:0 3px 0 #2E3440,0 0 12px rgba(0,0,0,.45); pointer-events:none; }
+  #banner { position:absolute; left:6%; right:6%; top:36%; text-align:center; background:rgba(16,19,26,.9); border:3px solid var(--accent); border-radius:16px; padding:4% 2%; font-weight:900; font-size:18px; font-size:max(15px,4cqw); }
+  #noGl { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:20px; }
+  .remote { background:var(--panel); border:1px solid var(--line); border-radius:28px; padding:16px; display:flex; flex-direction:column; align-items:center; gap:12px; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  .dpad { display:grid; grid-template-columns:repeat(3,64px); grid-template-rows:repeat(3,64px); gap:6px; }
+  button { font:inherit; color:var(--text); background:#2A3142; border:1px solid #3B455C; border-radius:16px; cursor:pointer; touch-action:manipulation; }
+  .remote button { font-size:24px; touch-action:none; -webkit-tap-highlight-color:transparent; }
+  button.down, .demo button:active { background:var(--accent); color:#10131A; }
+  .up { grid-area:1/2; } .left { grid-area:2/1; } .ok { grid-area:2/2; border-radius:50% !important; font-weight:800; } .right { grid-area:2/3; } .dn { grid-area:3/2; }
+  .back { width:100%; height:52px; font-size:18px !important; }
+  .demo { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin:14px 0; }
+  .demo button { padding:10px 18px; border-color:var(--accent); }
+  .info { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
+  .info section { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px 16px; }
+  .info h2 { font-size:16px; margin:0 0 6px; color:var(--accent); }
+  .info p { margin:4px 0; font-size:14px; }
+  /* TV mode: the game fills the window. The app draws the fuel bar and the out-of-fuel banner.
+     Old WebView: no inset, aspect-ratio, flex gap, min()/max()/clamp() in these rules. */
+  html.tv-mode, html.tv-mode body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#6EC1F0; }
+  html.tv-mode h1, html.tv-mode .remote, html.tv-mode .demo, html.tv-mode .info, html.tv-mode #video,
+  html.tv-mode #videoLayer, html.tv-mode #toast, html.tv-mode #fuel, html.tv-mode #banner, html.tv-mode #noGl { display:none !important; }
+  html.tv-mode .page { max-width:none; margin:0; padding:0; }
+  html.tv-mode .stage { display:block; }
+  html.tv-mode .tv { position:fixed; left:0; top:0; width:100%; height:100%; border:0; border-radius:0; background:#6EC1F0; }
+  html.tv-mode #starCount { right:48px; top:27px; font-size:28px; }
+  html.tv-mode #vname { top:17%; font-size:64px; font-size:7vw; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Kid Local TV · 开车游戏原型</h1>
+  <div class="stage">
+    <div class="tv" id="tv" tabindex="0" aria-label="电视屏幕">
+      <canvas id="gl"></canvas>
+      <canvas id="video"></canvas>
+      <div id="videoLayer">
+        <div class="pill" id="videoLabel">视频播放中（演示）</div>
+        <div class="pill hidden" id="badge">🚚 按返回键开车</div>
+        <div class="progress"><i id="videoFill"></i></div>
+      </div>
+      <div id="gameLayer" class="hidden">
+        <div class="pill" id="fuel"><span>⛽</span><span id="fuelBar"><i id="fuelFill"></i></span></div>
+        <div class="pill" id="starCount">⭐ 0</div>
+        <div id="vname" class="hidden"></div>
+        <div id="banner" class="hidden">⛽ 没油啦！看完一个视频再来加油</div>
+      </div>
+      <div class="pill hidden" id="toast"></div>
+      <div id="noGl" class="hidden">这个浏览器打不开 3D 画面（WebGL）。请换一个浏览器试试。</div>
+    </div>
+    <div class="remote" id="remote">
+      <div class="dpad">
+        <button class="up" data-key="up" aria-label="上">▲</button>
+        <button class="left" data-key="left" aria-label="左">◀</button>
+        <button class="ok" data-key="ok">OK</button>
+        <button class="right" data-key="right" aria-label="右">▶</button>
+        <button class="dn" data-key="down" aria-label="下">▼</button>
+      </div>
+      <button class="back" data-key="back">↩ 返回</button>
+    </div>
+  </div>
+  <div class="demo">
+    <button id="skipBtn">跳到视频结尾</button>
+    <button id="refuelBtn">家长：现在加满油</button>
+  </div>
+  <div class="info">
+    <section>
+      <h2>怎么玩</h2>
+      <p>◀ ▶ 左右开</p>
+      <p>▲ ▼ 换车</p>
+      <p>OK 按喇叭、让车做动作</p>
+      <p>返回 回到视频</p>
+    </section>
+    <section>
+      <h2>规则</h2>
+      <p>看完一个视频，卡车才会加满油。</p>
+      <p>有油的时候，按返回键去开车。</p>
+      <p>开车会用油；油用完，车停下，回到视频。</p>
+      <p>中途按返回回视频，剩下的油会留着。</p>
+    </section>
+    <section>
+      <h2>原型说明</h2>
+      <p>这里的一个“视频”只有 12 秒，一箱油能开 45 秒。</p>
+      <p>正式 APP 里，看完一个视频默认能开 10 分钟。家长可以改成：关 / 5 / 10 / 15 / 20 / 30 分钟。</p>
+      <p>家长设置里还会有“现在加满油”按钮。</p>
+    </section>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* =====================================================================
+   Coordinates: x = right, y = up, forward = -z. Units are metres.
+   ===================================================================== */
+
+/* ---------- Tuning constants ---------- */
+const CFG = {
+  SPEED: 14,                // m/s, same for all vehicles
+  STEER_SPEED: 5,           // m/s sideways
+  STEER_RESPONSE: 9,        // 1/s, soft start and stop
+  MIN_TAP: 0.18,            // s, a short tap still steers this long
+  X_LIMIT: 3.6,             // vehicle centre range
+  YAW_DEG: 10,
+  LEAN_DEG: 3.5,
+  LANE: 3.6,
+  FUEL_FULL: 45,            // s of driving in the demo
+  VIDEO_LEN: 12,            // s, demo video
+  EMPTY_BANNER: 4,          // s
+  STOP_TIME: 1.6,           // s to roll to a stop
+  ACTION_LEN: 1.6,          // s
+  POP_LEN: 0.35,            // s
+  NAME_TIME: 1.5,           // s
+  STAR_FIRST: 40,           // m
+  STAR_STEP: 42.5,          // m, plus jitter below: spacing is 35..50 m
+  STAR_JITTER: 7.5,
+  STAR_REACH: 2.0,          // m sideways, generous
+  CAM_FOV: 50,
+  CAM_NEAR: 1,
+  CAM_FAR: 320,
+  CAM_FOLLOW: 0.5,
+  CAM_BACK: 9.2,            // + vehicle length * CAM_BACK_PER_M
+  CAM_BACK_PER_M: 0.62,
+  CAM_HEIGHT: 5.9,          // + vehicle length * CAM_HEIGHT_PER_M
+  CAM_HEIGHT_PER_M: 0.2,
+  CAM_PITCH_DEG: 16,
+  FOG_START: 90,
+  FOG_END: 300
+};
+
+const PAL = {
+  skyTop:'#6EC1F0', skyLow:'#D4F1FF', sun:'#FFD54A', cloud:'#FFFFFF', hillFar:'#9AD68F', hillNear:'#66BF62',
+  grass:'#5DB548', grass2:'#54A842', trunk:'#8D5A3B', leaves:'#3E9E4A', leaves2:'#57B250', dark:'#2E3440',
+  tyre:'#252A33', red:'#E53935', blue:'#1E88E5', yellow:'#FFC107', yellowDark:'#E0A100', lamp:'#FFF59D',
+  white:'#FFFFFF', window:'#B3E5FC', hub:'#CFD6E0', grey:'#8B95A5', silver:'#DCE2EA', silverDark:'#AAB4C2',
+  asphalt:'#4A505C', shoulder:'#C9BFA6', shoulder2:'#BBB096', brown:'#8D5A3B', brownDark:'#6E442C',
+  orange:'#FF8F1F', green:'#2EAD5B', cream:'#FFF1D6', pink:'#FF8A80', purple:'#8E6FD8', shadow:'#10131A'
+};
+
+/* =====================================================================
+   Mat4: column-major 4x4 helpers
+   ===================================================================== */
+const Mat4 = {
+  identity() { return [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; },
+  multiply(a, b) {
+    const o = new Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
+      o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+    return o;
+  },
+  translate(m, x, y, z) { return Mat4.multiply(m, [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]); },
+  rotateX(m, a) { const c = Math.cos(a), s = Math.sin(a); return Mat4.multiply(m, [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]); },
+  rotateY(m, a) { const c = Math.cos(a), s = Math.sin(a); return Mat4.multiply(m, [c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]); },
+  rotateZ(m, a) { const c = Math.cos(a), s = Math.sin(a); return Mat4.multiply(m, [c,s,0,0, -s,c,0,0, 0,0,1,0, 0,0,0,1]); },
+  scale(m, x, y, z) { return Mat4.multiply(m, [x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1]); },
+  perspective(fovY, aspect, near, far) {
+    const f = 1 / Math.tan(fovY / 2), nf = 1 / (near - far);
+    return [f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0];
+  },
+  lookAt(eye, target, up) {
+    let zx = eye[0]-target[0], zy = eye[1]-target[1], zz = eye[2]-target[2];
+    let l = Math.hypot(zx, zy, zz); zx /= l; zy /= l; zz /= l;
+    let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+    l = Math.hypot(xx, xy, xz); xx /= l; xy /= l; xz /= l;
+    const yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+    return [xx,yx,zx,0, xy,yy,zy,0, xz,yz,zz,0,
+      -(xx*eye[0]+xy*eye[1]+xz*eye[2]), -(yx*eye[0]+yy*eye[1]+yz*eye[2]), -(zx*eye[0]+zy*eye[1]+zz*eye[2]), 1];
+  },
+  point(m, p) {
+    return [m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12], m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13], m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]];
+  }
+};
+const DEG = Math.PI / 180;
+
+/* =====================================================================
+   MeshBuilder: flat-shaded triangles, vertex = position, normal, colour.
+   Every face gets an "outward hint" so winding is always correct.
+   ===================================================================== */
+function hexColor(h) {
+  return [parseInt(h.slice(1,3),16)/255, parseInt(h.slice(3,5),16)/255, parseInt(h.slice(5,7),16)/255];
+}
+const MeshBuilder = {
+  create() { return { data: [] }; },
+  // One flat convex polygon. "out" is a direction that points away from the solid.
+  face(mb, pts, color, out) {
+    const col = hexColor(PAL[color] || color);
+    for (let i = 1; i + 1 < pts.length; i++) {
+      let a = pts[0], b = pts[i], c = pts[i+1];
+      const ux = b[0]-a[0], uy = b[1]-a[1], uz = b[2]-a[2], vx = c[0]-a[0], vy = c[1]-a[1], vz = c[2]-a[2];
+      let nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
+      const l = Math.hypot(nx, ny, nz);
+      if (l < 1e-9) continue;
+      nx /= l; ny /= l; nz /= l;
+      if (nx*out[0] + ny*out[1] + nz*out[2] < 0) { const t = b; b = c; c = t; nx = -nx; ny = -ny; nz = -nz; }
+      for (const p of [a, b, c]) mb.data.push(p[0], p[1], p[2], nx, ny, nz, col[0], col[1], col[2]);
+    }
+  },
+  // Convex solid: faces are index loops into pts; outward = away from the centre.
+  solid(mb, pts, faces, color, m) {
+    const w = pts.map(p => Mat4.point(m, p));
+    const centre = [0,0,0];
+    for (const p of w) for (let k = 0; k < 3; k++) centre[k] += p[k] / w.length;
+    for (const f of faces) {
+      const loop = f.map(i => w[i]);
+      const out = [0,0,0];
+      for (const p of loop) for (let k = 0; k < 3; k++) out[k] += p[k] / loop.length;
+      MeshBuilder.face(mb, loop, color, [out[0]-centre[0], out[1]-centre[1], out[2]-centre[2]]);
+    }
+  },
+  box(mb, color, sx, sy, sz, m) {
+    const x = sx/2, y = sy/2, z = sz/2;
+    MeshBuilder.solid(mb,
+      [[-x,-y,-z],[x,-y,-z],[x,y,-z],[-x,y,-z],[-x,-y,z],[x,-y,z],[x,y,z],[-x,y,z]],
+      [[0,1,2,3],[4,5,6,7],[0,1,5,4],[3,2,6,7],[0,3,7,4],[1,2,6,5]], color, m);
+  },
+  // Cylinder along local Y, separate radii: a cone when rTop is 0.
+  cylinder(mb, color, rBottom, rTop, h, seg, m) {
+    const pts = [], faces = [], bottom = [], top = [];
+    for (let i = 0; i < seg; i++) {
+      const a = i / seg * Math.PI * 2 + Math.PI / seg;
+      pts.push([Math.cos(a)*rBottom, -h/2, Math.sin(a)*rBottom]);
+      pts.push([Math.cos(a)*rTop, h/2, Math.sin(a)*rTop]);
+    }
+    for (let i = 0; i < seg; i++) {
+      const j = (i+1) % seg;
+      faces.push([i*2, j*2, j*2+1, i*2+1]);
+      bottom.push(i*2); top.push(i*2+1);
+    }
+    faces.push(bottom);
+    if (rTop > 0) faces.push(top);
+    MeshBuilder.solid(mb, pts, faces, color, m);
+  },
+  // Wedge / prism: convex side profile [[z,y],...] extruded along x.
+  prism(mb, color, profile, width, m) {
+    const n = profile.length, pts = [], faces = [], a = [], b = [];
+    for (const q of profile) { pts.push([-width/2, q[1], q[0]]); pts.push([width/2, q[1], q[0]]); }
+    for (let i = 0; i < n; i++) { const j = (i+1) % n; faces.push([i*2, j*2, j*2+1, i*2+1]); a.push(i*2); b.push(i*2+1); }
+    faces.push(a, b);
+    MeshBuilder.solid(mb, pts, faces, color, m);
+  },
+  // Flat polygon in the ground plane, facing up. pts = [[x,z],...]
+  flat(mb, color, pts, y) {
+    MeshBuilder.face(mb, pts.map(p => [p[0], y, p[1]]), color, [0,1,0]);
+  }
+};
+
+/* ---------- Part descriptions (plain data) ---------- */
+function B(c, x, y, z, w, h, d, rot) { return { shape:'box', c, p:[x,y,z], size:[w,h,d], rot }; }
+function C(c, x, y, z, r, len, axis, seg, rEnd) { return { shape:'cyl', c, p:[x,y,z], r, r2: rEnd === undefined ? r : rEnd, len, axis: axis || 'y', seg: seg || 12 }; }
+function P(c, x, width, profile) { return { shape:'prism', c, p:[x,0,0], width, profile }; }
+function N(o) { return Object.assign({ at:[0,0,0], rot:[0,0,0], parts:[], children:[] }, o); }
+
+function buildPart(mb, part, base) {
+  let m = Mat4.translate(base || Mat4.identity(), part.p[0], part.p[1], part.p[2]);
+  if (part.rot) {
+    m = Mat4.rotateY(m, (part.rot[1] || 0) * DEG);
+    m = Mat4.rotateX(m, (part.rot[0] || 0) * DEG);
+    m = Mat4.rotateZ(m, (part.rot[2] || 0) * DEG);
+  }
+  if (part.shape === 'box') MeshBuilder.box(mb, part.c, part.size[0], part.size[1], part.size[2], m);
+  else if (part.shape === 'prism') MeshBuilder.prism(mb, part.c, part.profile, part.width, m);
+  else {
+    if (part.axis === 'x') m = Mat4.rotateZ(m, -90 * DEG);   // local +y becomes +x
+    if (part.axis === 'z') m = Mat4.rotateX(m, 90 * DEG);    // local +y becomes +z
+    MeshBuilder.cylinder(mb, part.c, part.r, part.r2, part.len, part.seg, m);
+  }
+}
+
+/* =====================================================================
+   VEHICLES: each vehicle is a tree of nodes; each node is a list of parts.
+   ===================================================================== */
+function wheel(x, y, z, r, w, spin) {
+  const s = Math.sign(x);
+  return N({ tag: spin === false ? '' : 'wheel', r, at:[x,y,z], parts:[
+    C('tyre', 0, 0, 0, r, w, 'x', 14),
+    C('hub', s*(w/2+0.02), 0, 0, r*0.55, 0.08, 'x', 10),
+    B('grey', s*(w/2+0.08), 0, 0, 0.05, r*0.95, r*0.2),
+    B('grey', s*(w/2+0.085), 0, 0, 0.05, r*0.2, r*0.95),
+    C('dark', s*(w/2+0.11), 0, 0, r*0.16, 0.08, 'x', 8)
+  ]});
+}
+function wheelPairs(list, halfTrack, r, w) {
+  const out = [];
+  for (const z of list) out.push(wheel(-halfTrack, r, z, r, w), wheel(halfTrack, r, z, r, w));
+  return out;
+}
+
+// Truck cab. z0 = front face, len = cab length, color = paint.
+function cabParts(color, z0, len, top) {
+  const zc = z0 + len/2, z1 = z0 + len, winY = top - 0.62;
+  return [
+    P(color, 0, 2.4, [[z0,1.05],[z1,1.05],[z1,top],[z0+0.35,top],[z0,top-0.85]]),
+    B('white', 0, top+0.06, zc+0.18, 2.1, 0.12, len-0.6),
+    // side windows
+    B('window', -1.21, winY, zc+0.08, 0.08, 0.72, len*0.56),
+    B('window',  1.21, winY, zc+0.08, 0.08, 0.72, len*0.56),
+    // windscreen on the slope and rear window
+    B('window', 0, top-0.43, z0+0.17, 2.0, 0.8, 0.08, [22.4,0,0]),
+    B('window', 0, top-0.42, z1+0.02, 1.7, 0.46, 0.08),
+    // door handles, mirrors
+    B('dark', -1.22, winY-0.6, zc+0.35, 0.08, 0.1, 0.3), B('dark', 1.22, winY-0.6, zc+0.35, 0.08, 0.1, 0.3),
+    B('dark', -1.36, winY, z0+0.25, 0.14, 0.55, 0.16), B('dark', 1.36, winY, z0+0.25, 0.14, 0.55, 0.16),
+    // front bumper, grille, headlights
+    B('dark', 0, 0.98, z0-0.02, 2.55, 0.42, 0.34),
+    B('silverDark', 0, 1.55, z0-0.03, 1.3, 0.55, 0.08),
+    B('lamp', -0.88, 1.5, z0-0.04, 0.38, 0.32, 0.1), B('lamp', 0.88, 1.5, z0-0.04, 0.38, 0.32, 0.1)
+  ];
+}
+function tailParts(z, y, halfW) {
+  return [
+    B('dark', 0, y, z, halfW*2+0.3, 0.3, 0.22),
+    B('red', -halfW+0.15, y, z+0.13, 0.42, 0.22, 0.08), B('red', halfW-0.15, y, z+0.13, 0.42, 0.22, 0.08),
+    B('yellow', -halfW+0.62, y, z+0.13, 0.22, 0.2, 0.08), B('yellow', halfW-0.62, y, z+0.13, 0.22, 0.2, 0.08),
+    B('white', 0, y, z+0.13, 0.6, 0.18, 0.08)
+  ];
+}
+
+function dumpTruck() {
+  const body = N({ parts: [
+    B('dark', 0, 0.98, 0.25, 1.5, 0.36, 6.6),
+    ...cabParts('red', -3.7, 2.1, 3.55),
+    ...tailParts(3.75, 0.9, 1.05),
+    B('grey', -0.9, 0.95, -0.55, 0.55, 0.55, 1.1), B('grey', 0.9, 0.95, -0.55, 0.55, 0.55, 1.1)
+  ]});
+  const bed = N({ tag:'bed', at:[0,1.36,3.45], parts: [
+    B('yellowDark', 0, 0, -2.4, 2.5, 0.2, 4.8),
+    B('yellow', -1.27, 0.62, -2.4, 0.18, 1.12, 4.84),
+    B('yellow',  1.27, 0.62, -2.4, 0.18, 1.12, 4.84),
+    B('yellow', 0, 0.74, -4.75, 2.36, 1.32, 0.18),
+    B('yellow', 0, 0.55, -0.06, 2.36, 0.98, 0.16),
+    B('yellowDark', -1.3, 1.22, -2.4, 0.3, 0.14, 4.92), B('yellowDark', 1.3, 1.22, -2.4, 0.3, 0.14, 4.92),
+    B('yellowDark', -1.38, 0.6, -3.5, 0.08, 1.0, 0.2), B('yellowDark', -1.38, 0.6, -2.4, 0.08, 1.0, 0.2), B('yellowDark', -1.38, 0.6, -1.3, 0.08, 1.0, 0.2),
+    B('yellowDark', 1.38, 0.6, -3.5, 0.08, 1.0, 0.2), B('yellowDark', 1.38, 0.6, -2.4, 0.08, 1.0, 0.2), B('yellowDark', 1.38, 0.6, -1.3, 0.08, 1.0, 0.2),
+    // brown load: two heaps
+    P('brown', 0, 2.3, [[-4.5,0.15],[-0.3,0.15],[-0.6,0.8],[-4.2,0.8]]),
+    C('brown', -0.1, 1.15, -3.2, 1.05, 0.75, 'y', 7, 0.25),
+    C('brownDark', 0.15, 1.1, -1.65, 1.0, 0.65, 'y', 6, 0.2)
+  ]});
+  return { name:'大卡车', length:7.8, front:3.9, shadow:[2.9,7.9,0], root:N({
+    children:[body, bed, ...wheelPairs([-2.75, 1.2, 2.65], 1.12, 0.66, 0.52)] }) };
+}
+
+// Array.prototype.flatMap is newer than the old TV WebView.
+const flatMap = (list, f) => list.reduce((out, x) => out.concat(f(x)), []);
+
+// The excavator model, also carried (smaller) by the low-bed trailer.
+function excavatorModel(spin, houseYaw, tagSuffix) {
+  const track = x => P('tyre', x, 0.7, [[-2.25,0.3],[-1.85,0.02],[1.85,0.02],[2.25,0.3],[2.25,0.62],[1.85,0.92],[-1.85,0.92],[-2.25,0.62]]);
+  const base = N({ parts: [
+    track(-1.12), track(1.12),
+    ...flatMap([0.42,0.66], y => [B('grey', -1.12, y, 2.27, 0.66, 0.08, 0.08), B('grey', 1.12, y, 2.27, 0.66, 0.08, 0.08)]),
+    B('dark', 0, 0.62, 0, 1.5, 0.42, 2.6),
+    ...flatMap([-1.5,-0.9,-0.3,0.3,0.9,1.5], z => [B('grey', -1.12, 0.95, z, 0.72, 0.07, 0.24), B('grey', 1.12, 0.95, z, 0.72, 0.07, 0.24)]),
+    C('grey', 0, 0.92, 0, 0.95, 0.24, 'y', 14)
+  ]});
+  const rollers = [];
+  for (const z of [-1.7,-0.57,0.57,1.7]) rollers.push(wheel(-1.46, 0.46, z, 0.36, 0.1, spin), wheel(1.46, 0.46, z, 0.36, 0.1, spin));
+
+  const bucket = N({ tag:'bucket'+tagSuffix, at:[0,0,-2.35], rot:[25,0,0], parts: [
+    C('dark', 0, 0, 0, 0.2, 0.8, 'x', 10),
+    P('yellowDark', 0, 1.25, [[0.15,0.05],[-0.75,-0.05],[-0.95,-0.7],[-0.55,-1.0],[0.25,-0.7]]),
+    B('dark', 0, -0.03, -0.3, 1.0, 0.06, 0.6, [6,0,0]),
+    B('silver', -0.45, -0.75, -1.0, 0.16, 0.16, 0.36), B('silver', 0, -0.75, -1.0, 0.16, 0.16, 0.36), B('silver', 0.45, -0.75, -1.0, 0.16, 0.16, 0.36)
+  ]});
+  const stick = N({ tag:'stick'+tagSuffix, at:[0,0,-3.3], rot:[-112,0,0], parts: [
+    B('yellow', 0, 0, -1.15, 0.38, 0.4, 2.5),
+    C('dark', 0, 0, 0, 0.28, 0.66, 'x', 10),
+    B('silver', 0, 0.3, -0.7, 0.14, 0.14, 1.3, [-4,0,0])
+  ], children:[bucket] });
+  const boom = N({ tag:'boom'+tagSuffix, at:[0.45,0.75,-0.85], rot:[50,0,0], parts: [
+    B('yellow', 0, 0, -1.65, 0.48, 0.55, 3.5),
+    B('yellowDark', 0, 0.32, -1.65, 0.3, 0.1, 2.4),
+    C('dark', 0, 0, 0, 0.33, 0.8, 'x', 10),
+    B('silver', 0, -0.4, -1.0, 0.16, 0.16, 1.6, [-8,0,0])
+  ], children:[stick] });
+  const house = N({ tag:'turret'+tagSuffix, at:[0,1.05,0.1], rot:[0,houseYaw,0], parts: [
+    B('yellow', 0, 0.45, 0.25, 2.5, 0.8, 2.7),
+    // rounded counterweight at the back
+    P('dark', 0, 2.5, [[1.55,0.1],[2.1,0.1],[2.35,0.4],[2.35,0.9],[2.0,1.15],[1.55,1.15]]),
+    B('yellow', 0, 0.72, 2.38, 1.7, 0.22, 0.08),
+    // engine cover
+    B('yellowDark', 0.72, 1.07, 0.85, 0.9, 0.46, 1.3),
+    C('dark', 0.85, 1.55, 1.15, 0.13, 0.6, 'y', 8),
+    // cab with windows on the left side
+    B('yellow', -0.68, 1.72, -0.2, 1.1, 1.75, 1.5),
+    B('white', -0.68, 2.65, -0.2, 1.2, 0.14, 1.6),
+    B('window', -1.24, 1.9, -0.2, 0.08, 1.1, 1.2),
+    B('window', -0.68, 1.9, -0.96, 0.86, 1.1, 0.08),
+    B('window', -0.68, 2.0, 0.56, 0.86, 0.85, 0.08),
+    B('window', -0.12, 1.95, -0.2, 0.08, 1.0, 1.1),
+    B('red', 1.27, 0.55, 1.2, 0.08, 0.2, 0.3), B('red', -1.27, 0.55, 1.2, 0.08, 0.2, 0.3),
+    B('lamp', 0.95, 0.65, -1.13, 0.3, 0.22, 0.08)
+  ], children:[boom] });
+  return N({ children:[base, house, ...rollers] });
+}
+function excavator() {
+  return { name:'挖掘机', length:6.4, front:4.2, shadow:[3.2,5.0,0], root: excavatorModel(true, -38, '') };
+}
+
+function lowBed() {
+  const tractor = N({ parts: [
+    ...cabParts('blue', -6.2, 2.1, 3.55),
+    B('dark', 0, 0.98, -3.6, 1.5, 0.36, 3.4),
+    B('grey', -0.85, 1.05, -3.45, 0.6, 0.6, 0.9), B('grey', 0.85, 1.05, -3.45, 0.6, 0.6, 0.9),
+    C('silverDark', -0.95, 2.4, -3.9, 0.14, 1.9, 'y', 8)
+  ]});
+  const trailer = N({ parts: [
+    // gooseneck and long low deck
+    P('silverDark', 0, 1.9, [[-3.2,1.35],[-2.0,1.35],[-1.3,1.12],[-2.0,1.75],[-3.2,1.75]]),
+    B('grey', 0, 0.98, 1.95, 2.8, 0.3, 7.3),
+    B('brown', 0, 1.17, 1.95, 2.45, 0.08, 7.0),
+    B('yellow', -1.43, 0.99, 1.95, 0.1, 0.2, 7.3), B('yellow', 1.43, 0.99, 1.95, 0.1, 0.2, 7.3),
+    B('red', -1.5, 0.99, 0.4, 0.06, 0.16, 0.7), B('red', 1.5, 0.99, 0.4, 0.06, 0.16, 0.7),
+    B('red', -1.5, 0.99, 3.4, 0.06, 0.16, 0.7), B('red', 1.5, 0.99, 3.4, 0.06, 0.16, 0.7),
+    B('silverDark', 0, 1.35, -1.68, 2.6, 0.5, 0.18),
+    // folded ramps at the back
+    B('dark', -0.85, 1.4, 5.55, 0.6, 0.75, 0.14, [-12,0,0]), B('dark', 0.85, 1.4, 5.55, 0.6, 0.75, 0.14, [-12,0,0]),
+    ...tailParts(5.68, 0.82, 1.25)
+  ]});
+  const cargo = N({ at:[0,1.22,1.7], scale:0.62, children:[excavatorModel(false, -55, 'Small')] });
+  return { name:'拖板车', length:11.6, front:6.4, shadow:[3.0,12.0,-0.2], root:N({ children:[
+    tractor, trailer, cargo,
+    ...wheelPairs([-5.2, -3.1], 1.12, 0.66, 0.5),
+    ...wheelPairs([2.6, 3.65, 4.7], 1.25, 0.42, 0.42)
+  ]}) };
+}
+
+function tanker() {
+  const body = N({ parts: [
+    ...cabParts('green', -5.3, 2.1, 3.65),
+    B('dark', 0, 0.98, 0.3, 1.5, 0.36, 7.2),
+    // round silver tank with end caps and bands
+    C('silver', 0, 2.3, 0.85, 1.18, 5.6, 'z', 16),
+    C('silverDark', 0, 2.3, -2.15, 0.8, 0.4, 'z', 16, 1.14),
+    C('silverDark', 0, 2.3, 3.85, 1.14, 0.4, 'z', 16, 0.8),
+    C('orange', 0, 2.3, -1.2, 1.23, 0.34, 'z', 16), C('orange', 0, 2.3, 0.85, 1.23, 0.34, 'z', 16), C('orange', 0, 2.3, 2.9, 1.23, 0.34, 'z', 16),
+    C('red', 0, 2.3, 4.08, 0.34, 0.08, 'z', 12),
+    B('dark', 0, 1.22, 0.85, 1.9, 0.3, 4.8),
+    // hatches and walkway on top
+    B('grey', 0, 3.5, 0.85, 0.62, 0.07, 4.8),
+    C('grey', 0, 3.6, -0.3, 0.38, 0.24, 'y', 10), C('grey', 0, 3.6, 1.85, 0.38, 0.24, 'y', 10),
+    C('dark', 0, 3.75, -0.3, 0.2, 0.1, 'y', 8), C('dark', 0, 3.75, 1.85, 0.2, 0.1, 'y', 8),
+    // ladder at the back
+    B('dark', -0.78, 2.35, 4.22, 0.09, 2.6, 0.09), B('dark', -0.28, 2.35, 4.22, 0.09, 2.6, 0.09),
+    ...[1.25,1.65,2.05,2.45,2.85,3.25].map(y => B('dark', -0.53, y, 4.22, 0.5, 0.07, 0.07)),
+    ...tailParts(4.3, 0.9, 1.05),
+    B('dark', 0, 3.82, -4.0, 0.7, 0.12, 0.5)
+  ]});
+  const beacon = N({ tag:'beacon', at:[0,4.04,-4.0], parts: [
+    C('orange', 0, 0.03, 0, 0.34, 0.42, 'y', 10, 0.24),
+    B('lamp', 0, 0.04, 0, 0.8, 0.16, 0.14)
+  ]});
+  return { name:'油罐车', length:9.8, front:5.4, shadow:[2.9,10.0,-0.45], root:N({ children:[
+    body, beacon, ...wheelPairs([-4.3, 1.9, 3.2], 1.12, 0.66, 0.52) ] }) };
+}
+
+const VEHICLES = [dumpTruck(), excavator(), lowBed(), tanker()];
+
+/* =====================================================================
+   Scenery prefabs (built once, placed by a function of the segment index)
+   ===================================================================== */
+const PREFABS = {
+  treeRound: [ C('trunk',0,0.8,0,0.28,1.6,'y',7,0.22), C('leaves',0,2.0,0,0.9,0.8,'y',8,1.55), C('leaves',0,2.95,0,1.55,1.1,'y',8,1.1), C('leaves',0,3.85,0,1.1,0.7,'y',8,0.4) ],
+  treePine: [ C('trunk',0,0.6,0,0.26,1.2,'y',7), C('leaves',0,1.9,0,1.6,1.7,'y',8,0), C('leaves',0,2.9,0,1.3,1.6,'y',8,0), C('leaves',0,3.9,0,0.95,1.5,'y',8,0) ],
+  treeBall: [ C('trunk',0,1.0,0,0.2,2.0,'y',7), C('leaves2',0,2.3,0,0.6,0.6,'y',9,1.2), C('leaves2',0,2.95,0,1.2,0.7,'y',9), C('leaves2',0,3.6,0,1.2,0.6,'y',9,0.55) ],
+  bush: [ C('leaves2',0,0.4,0,0.9,0.8,'y',7,0.45), C('leaves',0.8,0.3,0.3,0.65,0.6,'y',7,0.3), C('leaves',-0.75,0.28,-0.2,0.6,0.56,'y',7,0.28) ],
+  flowers: [ C('yellow',0,0.18,0,0.22,0.36,'y',6,0.3), C('pink',0.8,0.16,0.6,0.2,0.32,'y',6,0.28), C('white',-0.5,0.14,0.9,0.2,0.28,'y',6,0.26), C('red',0.3,0.17,-0.9,0.2,0.34,'y',6,0.28) ],
+  lamp: [ C('grey',0,2.3,0,0.12,4.6,'y',8), B('grey',-0.55,4.6,0,1.2,0.12,0.14), B('dark',-1.15,4.55,0,0.6,0.18,0.34), B('lamp',-1.15,4.41,0,0.46,0.1,0.26) ],
+  sign: [ C('grey',0,1.2,0,0.1,2.4,'y',8), B('blue',0,2.8,0,1.9,1.2,0.14), B('white',0,2.8,0.1,1.2,0.18,0.04), B('white',0.45,2.97,0.105,0.55,0.16,0.04,[0,0,-40]), B('white',0.45,2.63,0.11,0.55,0.16,0.04,[0,0,40]) ],
+  cones: [
+    ...[-2.6,-1.3,1.3,2.6].map(z => B('dark',0,0.06,z,0.75,0.12,0.75)),
+    ...[-2.6,-1.3,1.3,2.6].map(z => C('orange',0,0.62,z,0.3,1.0,'y',8,0.07)),
+    ...[-2.6,-1.3,1.3,2.6].map(z => C('white',0,0.62,z,0.23,0.18,'y',8,0.19)),
+    B('grey',0.9,0.6,-1.1,0.14,1.2,0.14), B('grey',0.9,0.6,1.1,0.14,1.2,0.14),
+    B('white',0.9,1.1,0,0.14,0.42,2.6), ...[-0.85,0,0.85].map(z => B('orange',0.9,1.1,z,0.2,0.43,0.42))
+  ]
+};
+function housePrefab(wall, roof) {
+  // The door side faces -x; turned around for houses on the left.
+  return [
+    B(wall,0,1.4,0,3.6,2.8,4.2),
+    P(roof,0,4.2,[[-2.45,2.8],[2.45,2.8],[0,4.7]]),
+    B('brownDark',-1.83,0.8,0,0.08,1.6,0.9),
+    B('window',-1.83,1.6,-1.35,0.08,0.9,0.9), B('window',-1.83,1.6,1.35,0.08,0.9,0.9),
+    B('window',-0.8,1.6,2.13,0.9,0.9,0.08), B('window',0.8,1.6,2.13,0.9,0.9,0.08),
+    B('brownDark',0.9,4.1,-1.0,0.5,1.2,0.5)
+  ];
+}
+PREFABS.houseRed = housePrefab('cream','red');
+PREFABS.houseBlue = housePrefab('white','blue');
+PREFABS.housePurple = housePrefab('cream','purple');
+
+const SEG = 12;
+function hash(i, k) {
+  let h = (Math.imul(i | 0, 374761393) + Math.imul(k | 0, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+const mod = (a, n) => ((a % n) + n) % n;
+// Calls put(prefabName, x, distanceAlongRoad, yaw, scale) for one segment.
+function sceneryForSegment(i, put) {
+  const d = i * SEG;
+  for (const side of [-1, 1]) {
+    const k = side < 0 ? 0 : 50;
+    if (mod(i, 3) === 0) put('lamp', side * 7.5, d, side > 0 ? 0 : Math.PI, 1);
+    const pick = hash(i, k + 1), z = d + 3 + hash(i, k + 2) * 6;
+    const cones = mod(i + (side < 0 ? 7 : 0), 14) === 5;
+    const sign = mod(i + (side < 0 ? 0 : 9), 18) === 2;
+    if (cones) put('cones', side * 8.3, d + 6, side > 0 ? 0 : Math.PI, 1);
+    else if (sign) put('sign', side * 8.4, d + 5, 0, 1);
+    else if (pick < 0.18) put(['houseRed','houseBlue','housePurple'][Math.floor(hash(i, k+3) * 3)], side * (12.5 + hash(i, k+4) * 3), d + 6, side > 0 ? 0 : Math.PI, 1);
+    else if (pick < 0.85) put(['treeRound','treePine','treeBall'][Math.floor(hash(i, k+3) * 3)], side * (9.5 + hash(i, k+4) * 5), z, 0, 0.85 + hash(i, k+5) * 0.35);
+    else put('bush', side * (8.8 + hash(i, k+4) * 3), z, 0, 1);
+    // back row
+    put(['treePine','treeRound','treeBall'][Math.floor(hash(i, k+6) * 3)], side * (19 + hash(i, k+7) * 9), d + hash(i, k+8) * SEG, 0, 0.9 + hash(i, k+9) * 0.7);
+    if (hash(i, k+10) < 0.6) put('treePine', side * (31 + hash(i, k+11) * 22), d + hash(i, k+12) * SEG, 0, 1.1 + hash(i, k+13) * 0.8);
+    if (hash(i, k+14) < 0.55) put(hash(i, k+15) < 0.5 ? 'flowers' : 'bush', side * (8.0 + hash(i, k+16) * 0.8), d + hash(i, k+17) * SEG, 0, 0.7);
+  }
+}
+
+/* =====================================================================
+   Game: state and update(dt, input). No DOM and no GL in here.
+   ===================================================================== */
+const Game = {
+  create(saved) {
+    const g = {
+      mode: saved.mode === 'game' ? 'game' : 'video',
+      external: !!saved.external,    // TV mode: the app owns the fuel and closes the game
+      vehicle: mod(saved.vehicle | 0, VEHICLES.length),
+      fuel: Math.max(0, Math.min(CFG.FUEL_FULL, +saved.fuel || 0)),
+      stars: saved.stars | 0,
+      videoIndex: 0, videoT: 0,
+      s: 0, x: 0, vx: 0, speed: CFG.SPEED, yaw: 0, lean: 0, time: 0,
+      tapLeft: 0, tapRight: 0, tapSize: 1,
+      actionT: -1, popT: -1, nameT: 0, emptyT: -1,
+      nextStar: 0, sparkles: [],
+      events: []
+    };
+    if (g.mode === 'game' && g.fuel <= 0) g.mode = 'video';
+    return g;
+  },
+  starDistance(k) { return CFG.STAR_FIRST + k * CFG.STAR_STEP + (hash(k, 901) - 0.5) * CFG.STAR_JITTER; },
+  starX(k) { return (Math.floor(hash(k, 902) * 3) - 1) * CFG.LANE; },
+
+  enterGame(g) {
+    g.mode = 'game';
+    g.speed = CFG.SPEED; g.vx = 0; g.emptyT = -1; g.tapLeft = 0; g.tapRight = 0; g.actionT = -1;
+    g.popT = 0; g.nameT = CFG.NAME_TIME;
+  },
+  leaveGame(g) { g.mode = 'video'; g.emptyT = -1; g.tapLeft = 0; g.tapRight = 0; },
+  refuel(g) {
+    g.fuel = CFG.FUEL_FULL;
+    if (g.emptyT >= 0) { g.emptyT = -1; g.speed = CFG.SPEED; }
+  },
+  finishVideo(g) {
+    g.videoIndex++; g.videoT = 0;
+    Game.refuel(g);
+    g.events.push('videoDone');
+  },
+  // One key press (edge). Returns nothing; results are read from g.events.
+  press(g, key) {
+    if (g.mode === 'video') {
+      if (key === 'back') {
+        if (g.fuel > 0) Game.enterGame(g); else g.events.push('locked');
+      }
+      return;
+    }
+    if (key === 'back') Game.leaveGame(g);
+    else if (key === 'left') g.tapLeft = CFG.MIN_TAP;
+    else if (key === 'right') g.tapRight = CFG.MIN_TAP;
+    else if (key === 'up' || key === 'down') {
+      g.vehicle = mod(g.vehicle + (key === 'up' ? 1 : -1), VEHICLES.length);
+      g.popT = 0; g.nameT = CFG.NAME_TIME; g.actionT = -1;
+      g.events.push('pop');
+    } else if (key === 'ok') {
+      if (g.actionT < 0) g.actionT = 0;
+      g.events.push('horn');
+    }
+  },
+  // The tank is empty: start rolling to a stop.
+  runOut(g) {
+    if (g.emptyT >= 0) return;
+    g.emptyT = 0;
+    g.events.push('empty');
+  },
+  // input = { left: bool, right: bool } (keys being held), or { steer: -1..1 } in TV mode
+  update(g, dt, input) {
+    g.time += dt;
+    if (g.mode === 'video') {
+      g.videoT += dt;
+      if (g.videoT >= CFG.VIDEO_LEN) Game.finishVideo(g);
+      return;
+    }
+    if (g.emptyT < 0) {
+      if (!g.external) {
+        g.fuel -= dt;
+        if (g.fuel <= 0) { g.fuel = 0; Game.runOut(g); }
+      }
+    } else {
+      g.emptyT += dt;
+      g.speed = Math.max(0, g.speed - CFG.SPEED / CFG.STOP_TIME * dt);
+      if (!g.external && g.emptyT >= CFG.EMPTY_BANNER) { Game.leaveGame(g); return; }
+    }
+    const moving = g.speed / CFG.SPEED;
+    let dir = 0;
+    if (input.left || g.tapLeft > 0) dir -= 1;
+    if (input.right || g.tapRight > 0) dir += 1;
+    if (input.steer) dir = input.steer;      // held arrow or stick; a short tap lasts on after it
+    else if (g.external) dir *= g.tapSize;
+    g.tapLeft -= dt; g.tapRight -= dt;
+    // soft road edges: slow down while getting close
+    const room = dir === 0 ? 1 : Math.min(1, Math.max(0, (CFG.X_LIMIT - Math.sign(dir) * g.x) / 0.7));
+    const target = dir * CFG.STEER_SPEED * room * moving;
+    g.vx += (target - g.vx) * (1 - Math.exp(-dt * CFG.STEER_RESPONSE));
+    g.x += g.vx * dt;
+    if (g.x > CFG.X_LIMIT) { g.x = CFG.X_LIMIT; g.vx = 0; }
+    if (g.x < -CFG.X_LIMIT) { g.x = -CFG.X_LIMIT; g.vx = 0; }
+    g.yaw = -g.vx / CFG.STEER_SPEED * CFG.YAW_DEG * DEG;
+    g.lean = -g.vx / CFG.STEER_SPEED * CFG.LEAN_DEG * DEG;
+    g.s += g.speed * dt;
+
+    if (g.actionT >= 0) { g.actionT += dt; if (g.actionT >= CFG.ACTION_LEN) g.actionT = -1; }
+    if (g.popT >= 0) { g.popT += dt; if (g.popT >= CFG.POP_LEN) g.popT = -1; }
+    if (g.nameT > 0) g.nameT -= dt;
+
+    // stars: decided when the star reaches the front of the vehicle
+    const front = VEHICLES[g.vehicle].front;
+    while (Game.starDistance(g.nextStar) - g.s <= front) {
+      const x = Game.starX(g.nextStar);
+      if (Math.abs(x - g.x) <= CFG.STAR_REACH && Game.starDistance(g.nextStar) - g.s > -8) {
+        g.stars++;
+        g.sparkles.push({ x, ahead: front, t: 0 });
+        g.events.push('ding');
+      } else {
+        // a missed star keeps floating past the vehicle
+        g.sparkles.push({ x, ahead: front, t: 0, missed: true });
+      }
+      g.nextStar++;
+    }
+    for (const p of g.sparkles) { p.t += dt; if (p.missed) p.ahead -= g.speed * dt; }
+    g.sparkles = g.sparkles.filter(p => p.t < (p.missed ? 1.6 : 0.6));
+  }
+};
+
+/* =====================================================================
+   Renderer: all GL calls
+   ===================================================================== */
+const VS = `
+attribute vec3 aPos;
+attribute vec3 aNormal;
+attribute vec3 aColor;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform vec3 uEye;
+uniform vec3 uLight;
+uniform float uUnlit;
+uniform float uFogScale;
+uniform vec2 uFogRange;
+varying vec3 vColor;
+varying float vFog;
+void main() {
+  vec4 world = uModel * vec4(aPos, 1.0);
+  vec3 n = normalize((uModel * vec4(aNormal, 0.0)).xyz);
+  float light = 0.58 + 0.50 * max(dot(n, uLight), 0.0) + 0.06 * n.y;
+  vColor = aColor * mix(light, 1.0, uUnlit);
+  float d = length(world.xyz - uEye);
+  vFog = clamp((d - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0) * uFogScale;
+  gl_Position = uViewProj * world;
+}`;
+const FS = `
+precision mediump float;
+uniform vec3 uFogColor;
+uniform float uAlpha;
+varying vec3 vColor;
+varying float vFog;
+void main() {
+  gl_FragColor = vec4(mix(vColor, uFogColor, vFog), uAlpha);
+}`;
+const SKY_VS = `
+attribute vec2 aPos;
+varying float vY;
+void main() { vY = aPos.y; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+const SKY_FS = `
+precision mediump float;
+uniform vec3 uTop;
+uniform vec3 uLow;
+uniform float uHorizon;
+varying float vY;
+void main() {
+  float t = clamp((vY - uHorizon) / (1.0 - uHorizon), 0.0, 1.0);
+  gl_FragColor = vec4(mix(uLow, uTop, t), 1.0);
+}`;
+
+const BOOT = window.kidBoot;
+const GL_ATTRS = { antialias: true, alpha: false, stencil: false };   // antialias can be turned off here
+const TV_MAX_W = 1280, TV_MAX_H = 720;                                  // drawing size limit in TV mode
+
+const Renderer = {
+  gl: null,
+  init(canvas) {
+    const gl = canvas.getContext('webgl', GL_ATTRS) || canvas.getContext('experimental-webgl', GL_ATTRS);
+    if (!gl) return false;
+    this.gl = gl;
+    this.canvas = canvas;
+    this.prog = this.program(VS, FS, ['aPos','aNormal','aColor'], ['uViewProj','uModel','uEye','uLight','uUnlit','uFogScale','uFogRange','uFogColor','uAlpha']);
+    this.sky = this.program(SKY_VS, SKY_FS, ['aPos'], ['uTop','uLow','uHorizon']);
+    this.skyBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.skyBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, 1,1, -1,-1, 1,1, -1,1]), gl.STATIC_DRAW);
+    this.buildWorld();
+    this.buildVehicles();
+    return true;
+  },
+  program(vs, fs, attribs, uniforms) {
+    const gl = this.gl, p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      gl.attachShader(p, sh);
+    }
+    attribs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const out = { p };
+    for (const u of uniforms) out[u] = gl.getUniformLocation(p, u);
+    return out;
+  },
+  mesh(mb) {
+    const gl = this.gl, buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mb.data), gl.STATIC_DRAW);
+    return { buf, count: mb.data.length / 9 };
+  },
+  partsMesh(parts) {
+    const mb = MeshBuilder.create();
+    for (const p of parts) buildPart(mb, p);
+    return this.mesh(mb);
+  },
+  buildWorld() {
+    const rect = (mb, c, x0, x1, z0, z1, y) => MeshBuilder.flat(mb, c, [[x0,z0],[x1,z0],[x1,z1],[x0,z1]], y);
+    // Ground repeats every 12 m, so it is slid by (distance mod 12).
+    const ground = MeshBuilder.create(), marks = MeshBuilder.create();
+    for (let z = -312; z < 36; z += 12) {
+      rect(ground, 'asphalt', -5.4, 5.4, z, z+12, 0);
+      for (const s of [-1, 1]) {
+        for (const half of [0, 6]) {
+          rect(ground, half ? 'shoulder2' : 'shoulder', s*5.4, s*6.9, z+half, z+half+6, 0);
+          rect(ground, half ? 'grass2' : 'grass', s*6.9, s*170, z+half, z+half+6, 0);
+        }
+        rect(marks, 'white', s*5.0, s*5.2, z, z+12, 0.01);                 // edge line
+        for (const half of [0, 6]) rect(marks, 'white', s*1.8-0.09, s*1.8+0.09, z+half, z+half+3, 0.01);  // lane dashes
+      }
+    }
+    this.ground = this.mesh(ground);
+    this.marks = this.mesh(marks);
+
+    this.prefabs = {};
+    for (const k in PREFABS) this.prefabs[k] = this.partsMesh(PREFABS[k]);
+
+    // Far hills: low cones standing on the horizon.
+    const hills = MeshBuilder.create();
+    const hill = (c, x, z, r, h) => MeshBuilder.cylinder(hills, c, r, r*0.22, h, 11, Mat4.translate(Mat4.identity(), x, h/2 - 0.5, z));
+    for (let i = -5; i <= 5; i++) hill('hillFar', i*58 + 20*hash(i,31), -292, 55, 17 + 12*hash(i,32));
+    for (let i = -4; i <= 4; i++) if (i !== 0) hill('hillNear', i*52 + 12*hash(i,33), -244, 36, 9 + 8*hash(i,34));
+    this.hills = this.mesh(hills);
+
+    const cloud = [ C('cloud',0,0,0,4.2,3.0,'y',9,2.6), C('cloud',4.6,-0.5,0,3.0,2.0,'y',9,1.8), C('cloud',-4.6,-0.6,0,2.8,1.8,'y',9,1.6), C('cloud',1.0,1.8,0,2.6,1.8,'y',9,1.2) ];
+    this.cloud = this.partsMesh(cloud);
+    this.sun = this.partsMesh([ C('sun',0,0,0,8,1,'z',20) ]);
+    this.mast = this.partsMesh([ C('white',0,13,0,1.0,26,'y',8,0.45), C('silverDark',0,26,0.5,0.9,2.4,'z',8) ]);
+    const blades = [ C('silver',0,0,0,1.0,0.8,'z',10) ];
+    for (let i = 0; i < 3; i++) {
+      const a = i * 120;
+      blades.push(B('white', -Math.sin(a*DEG)*6.2, Math.cos(a*DEG)*6.2, 0, 1.2, 11.5, 0.25, [0,0,a]));
+    }
+    this.blades = this.partsMesh(blades);
+
+    const star = MeshBuilder.create(), pts = [];
+    for (let i = 0; i < 10; i++) {
+      const a = Math.PI/2 + i * Math.PI / 5, r = i % 2 ? 0.42 : 0.95;
+      pts.push([Math.cos(a)*r, Math.sin(a)*r]);
+    }
+    for (let i = 0; i < 10; i++) {
+      const p = pts[i], q = pts[(i+1) % 10];
+      MeshBuilder.face(star, [[0,0,0.3],[p[0],p[1],0.1],[q[0],q[1],0.1]], 'yellow', [0,0,1]);
+      MeshBuilder.face(star, [[0,0,-0.3],[p[0],p[1],-0.1],[q[0],q[1],-0.1]], 'yellow', [0,0,-1]);
+      MeshBuilder.face(star, [[p[0],p[1],0.1],[q[0],q[1],0.1],[q[0],q[1],-0.1],[p[0],p[1],-0.1]], 'yellowDark', [p[0]+q[0], p[1]+q[1], 0]);
+    }
+    this.star = this.mesh(star);
+
+    // Soft shadow: five nested rounded rectangles of size 1 x 1.
+    this.shadows = [1.0, 0.95, 0.9, 0.85, 0.8].map(k => {
+      const mb = MeshBuilder.create(), x = 0.5*k, z = 0.5*k, cx = 0.14*k, cz = 0.06*k;
+      MeshBuilder.flat(mb, 'shadow', [[-x+cx,-z],[x-cx,-z],[x,-z+cz],[x,z-cz],[x-cx,z],[-x+cx,z],[-x,z-cz],[-x,-z+cz]], 0.03);
+      return this.mesh(mb);
+    });
+  },
+  buildVehicles() {
+    const walk = node => {
+      node.mesh = node.parts.length ? this.partsMesh(node.parts) : null;
+      node.children.forEach(walk);
+    };
+    VEHICLES.forEach(v => walk(v.root));
+  },
+  draw(mesh, model, unlit) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buf);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24);
+    gl.uniformMatrix4fv(this.prog.uModel, false, model);
+    gl.uniform1f(this.prog.uUnlit, unlit || 0);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  },
+  // Rotation added to a node by animation, in radians, and its glow.
+  animate(node, g) {
+    const t = g.actionT;
+    const u = t < 0 ? 0 : 0.5 - 0.5 * Math.cos(t / CFG.ACTION_LEN * Math.PI * 2);   // 0 -> 1 -> 0
+    const wave = t < 0 ? 0 : Math.sin(t / CFG.ACTION_LEN * Math.PI * 4);
+    const a = { rx: 0, ry: 0, glow: 0 };
+    switch (node.tag) {
+      case 'wheel': a.rx = -mod(g.s / node.r, Math.PI * 2); break;
+      case 'bed': a.rx = 40 * DEG * u; break;
+      case 'turret': a.ry = -22 * DEG * u; break;            // swings out while digging
+      case 'turretSmall': a.ry = 18 * DEG * wave; break;
+      case 'boom': a.rx = 22 * DEG * u; break;
+      case 'stick': a.rx = -38 * DEG * u; break;
+      case 'bucket': a.rx = -75 * DEG * u; break;
+      case 'boomSmall': a.rx = 22 * DEG * u; break;
+      case 'stickSmall': a.rx = 30 * DEG * wave; break;
+      case 'bucketSmall': a.rx = 40 * DEG * wave; break;
+      case 'beacon':
+        if (t >= 0) { a.ry = t * 9; a.glow = Math.floor(t * 8) % 2 === 0 ? 1 : 0.2; }
+        break;
+    }
+    return a;
+  },
+  drawNode(node, parent, ground, g) {
+    const a = this.animate(node, g);
+    let m = node.tag === 'wheel' && ground ? ground : parent;     // wheels do not lean
+    m = Mat4.translate(m, node.at[0], node.at[1], node.at[2]);
+    m = Mat4.rotateY(m, node.rot[1] * DEG + a.ry);
+    m = Mat4.rotateX(m, node.rot[0] * DEG + a.rx);
+    if (node.scale) { m = Mat4.scale(m, node.scale, node.scale, node.scale); ground = null; }
+    if (node.mesh) this.draw(node.mesh, m, a.glow);
+    for (const c of node.children) this.drawNode(c, m, ground, g);
+  },
+  popScale(g) {
+    if (g.popT < 0) return 1;
+    const p = g.popT / CFG.POP_LEN;
+    return p < 0.65 ? 0.3 + 0.8 * Math.sin(p / 0.65 * Math.PI / 2) : 1.1 - 0.1 * (p - 0.65) / 0.35;
+  },
+  resize() {
+    const c = this.canvas, ratio = Math.min(2, window.devicePixelRatio || 1);
+    let w = c.clientWidth * ratio, h = c.clientHeight * ratio;
+    if (BOOT.tv) {
+      const k = Math.min(1, TV_MAX_W / w, TV_MAX_H / h);
+      w *= k; h *= k;
+    }
+    w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  },
+  describe() {
+    const gl = this.gl, info = gl.getExtension('WEBGL_debug_renderer_info');
+    return gl.getParameter(gl.VERSION) + ' | ' + gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  },
+  render(g) {
+    const gl = this.gl;
+    this.resize();
+    const v = VEHICLES[g.vehicle];
+    const camX = g.x * CFG.CAM_FOLLOW;
+    const back = CFG.CAM_BACK + v.length * CFG.CAM_BACK_PER_M;
+    const height = CFG.CAM_HEIGHT + v.length * CFG.CAM_HEIGHT_PER_M;
+    const eye = [camX, height, back];
+    const pitch = CFG.CAM_PITCH_DEG * DEG;
+    const view = Mat4.lookAt(eye, [camX, height - Math.sin(pitch)*10, back - Math.cos(pitch)*10], [0,1,0]);
+    const proj = Mat4.perspective(CFG.CAM_FOV * DEG, this.canvas.width / this.canvas.height, CFG.CAM_NEAR, CFG.CAM_FAR);
+    const viewProj = Mat4.multiply(proj, view);
+    const I = Mat4.identity();
+    const at = (x, y, z) => Mat4.translate(I, x, y, z);
+
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // 1. sky gradient
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.useProgram(this.sky.p);
+    gl.enableVertexAttribArray(0); gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.skyBuf);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform3fv(this.sky.uTop, hexColor(PAL.skyTop));
+    gl.uniform3fv(this.sky.uLow, hexColor(PAL.skyLow));
+    gl.uniform1f(this.sky.uHorizon, Math.tan(pitch) / Math.tan(CFG.CAM_FOV * DEG / 2));
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    const U = this.prog;
+    gl.useProgram(U.p);
+    gl.enableVertexAttribArray(1); gl.enableVertexAttribArray(2);
+    gl.uniformMatrix4fv(U.uViewProj, false, viewProj);
+    gl.uniform3fv(U.uEye, eye);
+    const L = [-0.35, 0.82, 0.45], l = Math.hypot(L[0], L[1], L[2]);
+    gl.uniform3f(U.uLight, L[0]/l, L[1]/l, L[2]/l);
+    gl.uniform3fv(U.uFogColor, hexColor(PAL.skyLow));
+    gl.uniform2f(U.uFogRange, CFG.FOG_START, CFG.FOG_END);
+    gl.uniform1f(U.uFogScale, 1);
+    gl.uniform1f(U.uAlpha, 1);
+    gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
+
+    // 2. grass, shoulders, road
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
+    const slide = mod(g.s, 12);
+    this.draw(this.ground, at(0, 0, slide), 0.6);
+    // 3. road markings
+    gl.disable(gl.DEPTH_TEST);
+    this.draw(this.marks, at(0, 0, slide), 0.8);
+    // 4. vehicle shadow
+    const pop = this.popScale(g);
+    let ground = Mat4.translate(I, g.x, 0, 0);
+    ground = Mat4.rotateY(ground, g.yaw);
+    ground = Mat4.scale(ground, pop, pop, pop);
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(false);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform1f(U.uAlpha, 0.08);
+    const sm = Mat4.scale(Mat4.translate(ground, 0, 0, v.shadow[2]), v.shadow[0]*1.18, 1, v.shadow[1]*1.06);
+    for (const s of this.shadows) this.draw(s, sm, 1);
+    gl.disable(gl.BLEND); gl.depthMask(true);
+    gl.uniform1f(U.uAlpha, 1);
+
+    // 5. solid objects: far things first
+    gl.uniform1f(U.uFogScale, 0.3);
+    this.draw(this.hills, at(camX * 0.8, 0, 0), 0.25);
+    gl.uniform1f(U.uFogScale, 0);
+    this.draw(this.sun, at(camX + 112, 47, -268), 1);
+    for (let i = 0; i < 6; i++) {
+      const x = mod(i * 71 + 30 - g.time * 1.2, 380) - 190;
+      this.draw(this.cloud, at(x, 36 + 8 * hash(i, 41), -262 + 3 * i), 0.75);
+    }
+    gl.uniform1f(U.uFogScale, 0.45);
+    [[-82, -215, 0], [96, -232, 2.1]].forEach(w => {
+      this.draw(this.mast, at(w[0], 0, w[1]), 0.3);
+      this.draw(this.blades, Mat4.rotateZ(at(w[0], 26, w[1] + 2), g.time * 0.9 + w[2]), 0.5);
+    });
+    gl.uniform1f(U.uFogScale, 1);
+
+    const first = Math.floor((g.s - 30) / SEG), last = Math.floor((g.s + 290) / SEG);
+    const put = (name, x, d, yaw, scale) => {
+      const z = g.s - d;
+      if (z > back + 4) return;
+      let m = at(x, 0, z);
+      if (yaw) m = Mat4.rotateY(m, yaw);
+      if (scale !== 1) m = Mat4.scale(m, scale, scale, scale);
+      this.draw(this.prefabs[name], m, 0);
+    };
+    for (let i = first; i <= last; i++) sceneryForSegment(i, put);
+
+    let body = Mat4.translate(I, g.x, 0, 0);
+    body = Mat4.rotateY(body, g.yaw);
+    body = Mat4.translate(body, 0, Math.sin(g.time * 11) * 0.035 * (g.speed / CFG.SPEED), 0);
+    body = Mat4.rotateZ(body, g.lean);
+    body = Mat4.scale(body, pop, pop, pop);
+    this.drawNode(v.root, body, ground, g);
+
+    // 6. stars and sparkles
+    const spin = g.time * 3;
+    const starAt = (x, y, z, s, turn) => this.draw(this.star, Mat4.scale(Mat4.rotateY(at(x, y, z), turn), s, s, s), 0.55);
+    for (let k = g.nextStar; Game.starDistance(k) - g.s < 220; k++) {
+      starAt(Game.starX(k), 2.0 + Math.sin(g.time * 3 + k) * 0.15, g.s - Game.starDistance(k), 1.05, spin);
+    }
+    for (const p of g.sparkles) {
+      if (p.missed) { starAt(p.x, 2.0, -p.ahead, 1.05, spin); continue; }
+      const q = p.t / 0.6;
+      for (let i = 0; i < 8; i++) {
+        const a = i / 8 * Math.PI * 2;
+        starAt(g.x + Math.cos(a) * (0.6 + 3 * q), 3.4 + Math.sin(a) * (0.6 + 2.4 * q), -p.ahead * 0.3, 0.55 * (1 - q), spin * 2);
+      }
+    }
+  }
+};
+
+/* =====================================================================
+   UI: DOM, HUD, remote, the two modes, sounds
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+
+const NAMES_EN = ['Dump truck', 'Excavator', 'Low-bed truck', 'Tanker'];
+function vehicleName(i) {
+  return BOOT.tv && BOOT.params.lang !== 'zh' ? NAMES_EN[i] : VEHICLES[i].name;
+}
+
+const Sound = {
+  ctx: null,
+  unlock() {                       // from key and pointer handlers; in TV mode the app allows it
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!this.ctx && AC) this.ctx = new AC();
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    } catch (e) { this.ctx = null; }
+  },
+  tone(freq, start, len, type, vol, slideTo) {
+    try {
+      const c = this.ctx;
+      if (!c) return;
+      const t = c.currentTime + start, o = c.createOscillator(), g = c.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + len);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(g); g.connect(c.destination);
+      o.start(t); o.stop(t + len + 0.02);
+    } catch (e) { /* stay silent */ }
+  },
+  horn() { this.tone(370, 0, 0.16, 'square', 0.12); this.tone(466, 0, 0.16, 'square', 0.09); this.tone(370, 0.19, 0.17, 'square', 0.12); this.tone(466, 0.19, 0.17, 'square', 0.09); },
+  ding() { this.tone(988, 0, 0.18, 'sine', 0.2); this.tone(1319, 0.09, 0.3, 'sine', 0.2); },
+  pop() { this.tone(220, 0, 0.14, 'triangle', 0.25, 700); },
+  empty() { this.tone(330, 0, 0.3, 'triangle', 0.18, 220); this.tone(220, 0.32, 0.45, 'triangle', 0.18, 140); }
+};
+
+const UI = {
+  game: null,
+  held: { left: new Set(), right: new Set() },
+  toastT: 0,
+  paused: false,
+  glOk: false,
+  last: 0,
+  raf: 0,
+
+  input() { if (BOOT.tv) return { steer: TvControl.steer }; return { left: this.held.left.size > 0, right: this.held.right.size > 0 }; },
+  down(key, source) {
+    if (key === 'left' || key === 'right') this.held[key].add(source);
+    Game.press(this.game, key);
+    this.handleEvents();
+    this.sync();
+  },
+  up(key, source) { if (this.held[key]) this.held[key].delete(source); },
+  releaseAll() {
+    this.held.left.clear(); this.held.right.clear();
+    document.querySelectorAll('.remote button.down').forEach(b => b.classList.remove('down'));
+  },
+  toast(text, seconds) { $('toast').textContent = text; this.toastT = seconds; },
+  handleEvents() {
+    const g = this.game;
+    for (const e of g.events) {
+      if (e === 'locked') this.toast('🚚 看完一个视频，才能给卡车加油', 3);
+      else if (e === 'videoDone') this.toast('🚚 加满油啦！按返回键去开车', 4);
+      else if (e === 'horn') Sound.horn();
+      else if (e === 'ding') Sound.ding();
+      else if (e === 'pop') Sound.pop();
+      else if (e === 'empty') Sound.empty();
+    }
+    g.events.length = 0;
+  },
+  show(id, on) { $(id).classList.toggle('hidden', !on); },
+  // TV mode: touch the page only when something changed, for the slow TV.
+  syncTv() {
+    const g = this.game, name = g.nameT > 0 && g.emptyT < 0 ? vehicleName(g.vehicle) : '';
+    const key = g.stars + '|' + name;
+    if (key === this.tvShown) return;
+    this.tvShown = key;
+    $('starCount').textContent = '⭐ ' + g.stars;
+    $('vname').textContent = name;
+    this.show('vname', name !== '');
+    this.show('gameLayer', true);
+  },
+  sync() {
+    if (BOOT.tv) { this.syncTv(); return; }
+    const g = this.game, inGame = g.mode === 'game';
+    this.show('gl', inGame); this.show('video', !inGame);
+    this.show('gameLayer', inGame); this.show('videoLayer', !inGame);
+    this.show('badge', !inGame && g.fuel > 0);
+    // a toast about the video does not belong on the driving screen
+    if (inGame) this.toastT = 0;
+    this.show('toast', this.toastT > 0);
+    if (inGame) {
+      const f = g.fuel / CFG.FUEL_FULL;
+      $('fuelFill').style.width = (f * 100).toFixed(1) + '%';
+      $('fuelFill').style.background = f < 0.1 ? '#E53935' : f < 0.3 ? '#FF8F1F' : '#4CD964';
+      $('starCount').textContent = '⭐ ' + g.stars;
+      $('vname').textContent = vehicleName(g.vehicle);
+      this.show('vname', g.nameT > 0 && g.emptyT < 0);
+      this.show('banner', g.emptyT >= 0);
+    } else {
+      $('videoFill').style.width = (g.videoT / CFG.VIDEO_LEN * 100).toFixed(1) + '%';
+    }
+  },
+  // Stand-in for the video player: a small train rolling by.
+  drawVideo() {
+    const c = $('video'), ratio = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round(c.clientWidth * ratio)), h = Math.max(1, Math.round(c.clientHeight * ratio));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const x = c.getContext('2d'), g = this.game;
+    const themes = [
+      ['#6EC1F0','#D4F1FF','#66BF62','#E53935','#1E88E5','#FFC107'],
+      ['#F59A6B','#FFE3C2','#7A9E55','#8E6FD8','#E53935','#2EAD5B'],
+      ['#2F4A86','#9FB8E8','#3F7F68','#FFC107','#FF8A80','#1E88E5']
+    ];
+    const th = themes[g.videoIndex % themes.length];
+    x.setTransform(w / 960, 0, 0, h / 540, 0, 0);
+    const sky = x.createLinearGradient(0, 0, 0, 380);
+    sky.addColorStop(0, th[0]); sky.addColorStop(1, th[1]);
+    x.fillStyle = sky; x.fillRect(0, 0, 960, 540);
+    const disc = (cx, cy, r, col) => { x.fillStyle = col; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); };
+    disc(800, 110, 45, '#FFD54A');
+    for (let i = 0; i < 3; i++) {
+      const cx = mod(i * 370 + g.videoT * 18, 1150) - 100, cy = 90 + i * 37;
+      disc(cx, cy, 30, '#fff'); disc(cx + 35, cy + 6, 24, '#fff'); disc(cx - 34, cy + 8, 22, '#fff');
+    }
+    disc(160, 560, 230, th[2]); disc(700, 610, 300, th[2]);
+    x.fillStyle = th[2]; x.fillRect(0, 420, 960, 120);
+    x.fillStyle = '#2E3440'; x.fillRect(0, 438, 960, 8);
+    const tx = mod(g.videoT * 100, 1450) - 80;
+    for (let i = 0; i < 4; i++) {
+      const cx = tx - i * 128;
+      x.fillStyle = th[3 + i % 3];
+      x.fillRect(cx - 55, 350, 110, 68);
+      if (i === 0) { x.fillRect(cx - 55, 305, 55, 48); x.fillStyle = '#2E3440'; x.fillRect(cx + 20, 318, 22, 34); }
+      x.fillStyle = '#D4F1FF';
+      if (i === 0) x.fillRect(cx - 45, 318, 34, 28); else { x.fillRect(cx - 38, 364, 30, 26); x.fillRect(cx + 8, 364, 30, 26); }
+      disc(cx - 30, 420, 19, '#2E3440'); disc(cx + 30, 420, 19, '#2E3440');
+      disc(cx - 30, 420, 7, '#CFD6E0'); disc(cx + 30, 420, 7, '#CFD6E0');
+    }
+  },
+  tick(dt) {
+    const g = this.game;
+    Game.update(g, dt, this.input());
+    this.handleEvents();
+    if (this.toastT > 0) this.toastT -= dt;
+  },
+  paint() {
+    this.sync();
+    if (this.game.mode === 'game') { if (this.glOk) Renderer.render(this.game); }
+    else this.drawVideo();
+  },
+  frame(now) {
+    // TV mode allows longer steps, so that a slow TV does not play in slow motion.
+    const dt = Math.min(BOOT.tv ? 0.1 : 0.05, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    if (!this.paused) this.tick(dt);
+    this.paint();
+    if (BOOT.tv) TvControl.frameDone(now);
+    this.schedule();
+  },
+  schedule() { this.raf = requestAnimationFrame(t => this.frame(t)); },
+
+  bind() {
+    const tv = $('tv');
+    tv.addEventListener('pointerdown', () => { Sound.unlock(); tv.focus({ preventScroll: true }); });
+    const KEYS = { ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', Enter:'ok', ' ':'ok', Backspace:'back', Escape:'back' };
+    window.addEventListener('keydown', e => {
+      const key = KEYS[e.key];
+      if (!key || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (key === 'ok' && e.target.closest && e.target.closest('.demo')) return;   // let the demo buttons work
+      e.preventDefault();
+      Sound.unlock();
+      if (!e.repeat) this.down(key, 'key');
+    });
+    window.addEventListener('keyup', e => {
+      const key = KEYS[e.key];
+      if (!key) return;
+      if (!(key === 'ok' && e.target.closest && e.target.closest('.demo'))) e.preventDefault();
+      this.up(key, 'key');
+    });
+    window.addEventListener('blur', () => this.releaseAll());
+    document.querySelectorAll('.remote button').forEach(btn => {
+      const key = btn.dataset.key;
+      btn.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        Sound.unlock();
+        btn.classList.add('down');
+        this.down(key, 'pointer');
+      });
+      const release = () => { btn.classList.remove('down'); this.up(key, 'pointer'); };
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('pointerleave', release);
+      btn.addEventListener('contextmenu', e => e.preventDefault());
+    });
+    $('skipBtn').addEventListener('click', () => {
+      Sound.unlock();
+      if (this.game.mode === 'game') Game.leaveGame(this.game);
+      Game.finishVideo(this.game);
+      this.handleEvents(); this.sync();
+    });
+    $('refuelBtn').addEventListener('click', () => {
+      Sound.unlock();
+      Game.refuel(this.game);
+      if (this.game.mode === 'video') this.toast('🚚 加满油啦！按返回键去开车', 4);
+      this.sync();
+    });
+    this.bindGl();
+  },
+  bindGl() {
+    $('gl').addEventListener('webglcontextlost', e => {
+      e.preventDefault(); this.glOk = false;
+      if (BOOT.tv) TvControl.watchContext();
+    });
+    $('gl').addEventListener('webglcontextrestored', () => {
+      try { this.glOk = Renderer.init($('gl')); }
+      catch (e) { this.glOk = false; console.error(e); }
+      if (BOOT.tv) {
+        clearTimeout(TvControl.lostTimer);
+        if (!this.glOk) BOOT.failed('WebGL context not restored');
+      }
+    });
+  }
+};
+
+/* =====================================================================
+   TV mode: the API the app drives (window.kidGame), reports back, keyboard for desktop tries
+   ===================================================================== */
+const TvControl = {
+  steer: 0,
+  lostTimer: 0,
+  frames: 0,
+  drawn: 0,
+  fpsFrom: 0,
+  fpsPrev: 0,
+  slowest: 0,
+
+  setSteer(v) {
+    Sound.unlock();
+    const g = UI.game, value = Math.max(-1, Math.min(1, +v || 0));
+    if (this.steer === 0 && value !== 0) {       // a short tap still moves a little
+      g.tapLeft = value < 0 ? CFG.MIN_TAP : 0;
+      g.tapRight = value > 0 ? CFG.MIN_TAP : 0;
+      g.tapSize = Math.abs(value);
+    }
+    this.steer = value;
+  },
+  switchVehicle(step) {
+    Sound.unlock();
+    Game.press(UI.game, step > 0 ? 'up' : 'down');
+    UI.handleEvents();
+    BOOT.call('saveVehicle', UI.game.vehicle);
+  },
+  honk() {
+    Sound.unlock();
+    Game.press(UI.game, 'ok');
+    UI.handleEvents();
+  },
+  runOutOfFuel() {
+    Sound.unlock();
+    Game.runOut(UI.game);
+    UI.handleEvents();
+  },
+  setPaused(on) {
+    if (!on) Sound.unlock();
+    if (!!on === UI.paused) return;
+    UI.paused = !!on;
+    cancelAnimationFrame(UI.raf);
+    clearTimeout(this.lostTimer);
+    if (UI.paused) return;
+    UI.last = performance.now();
+    this.fpsFrom = 0;
+    if (!UI.glOk) this.watchContext();
+    UI.schedule();
+  },
+  // A lost WebGL context that does not come back means no game.
+  watchContext() {
+    clearTimeout(this.lostTimer);
+    if (!UI.paused) this.lostTimer = setTimeout(() => BOOT.failed('WebGL context lost'), 4000);
+  },
+  frameDone(now) {
+    // Ready on the second frame: the first one has been on screen by then.
+    if (this.drawn < 2 && UI.glOk && ++this.drawn === 2) BOOT.ready();
+    if (!this.fpsFrom) { this.fpsFrom = now; this.fpsPrev = now; this.frames = 0; this.slowest = 0; return; }
+    this.frames++;
+    this.slowest = Math.max(this.slowest, now - this.fpsPrev);
+    this.fpsPrev = now;
+    if (now - this.fpsFrom < 5000) return;
+    console.log('fps avg=' + (this.frames * 1000 / (now - this.fpsFrom)).toFixed(1) + ' min=' + (1000 / this.slowest).toFixed(1) +
+      ' size=' + $('gl').width + 'x' + $('gl').height);
+    this.fpsFrom = now; this.frames = 0; this.slowest = 0;
+  },
+  bindKeys() {
+    const held = { ArrowLeft: false, ArrowRight: false };
+    const steer = () => this.setSteer((held.ArrowRight ? 1 : 0) - (held.ArrowLeft ? 1 : 0));
+    window.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { held[e.key] = true; steer(); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { if (!e.repeat) this.switchVehicle(e.key === 'ArrowUp' ? 1 : -1); }
+      else if (e.key === 'Enter') { if (!e.repeat) this.honk(); }
+      else return;
+      e.preventDefault();
+    });
+    window.addEventListener('keyup', e => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { held[e.key] = false; steer(); }
+    });
+    window.addEventListener('blur', () => { held.ArrowLeft = false; held.ArrowRight = false; steer(); });
+  }
+};
+
+/* ---------- Boot ---------- */
+function start(saved) {
+  UI.game = Game.create(saved || {});
+  let glError = 'no WebGL';
+  if (BOOT.tv) console.log('ua=' + navigator.userAgent);
+  try { UI.glOk = Renderer.init($('gl')); }
+  catch (e) { UI.glOk = false; glError = 'WebGL: ' + e.message; console.error(e); }
+  UI.show('noGl', !UI.glOk);
+  if (BOOT.tv) {
+    if (!UI.glOk) { BOOT.failed(glError); return; }
+    console.log('gl=' + Renderer.describe());
+    Sound.unlock();
+    UI.bindGl();
+    TvControl.bindKeys();
+    window.kidGame = {
+      setSteer: v => TvControl.setSteer(v),
+      switchVehicle: step => TvControl.switchVehicle(step),
+      honk: () => TvControl.honk(),
+      runOutOfFuel: () => TvControl.runOutOfFuel(),
+      setPaused: on => TvControl.setPaused(on)
+    };
+  } else UI.bind();
+  if (UI.game.mode === 'game') { UI.game.popT = 0; UI.game.nameT = CFG.NAME_TIME; }
+  UI.last = performance.now();
+  UI.paint();
+  UI.schedule();
+
+  // Helpers for scripted checks.
+  window.__proto = {
+    state: () => UI.game,
+    game: Game,
+    setMode(m) { if (m === 'game') Game.enterGame(UI.game); else Game.leaveGame(UI.game); UI.paint(); },
+    setVehicle(i) { const g = UI.game; g.vehicle = mod(i, VEHICLES.length); g.popT = 0; g.nameT = CFG.NAME_TIME; g.actionT = -1; UI.paint(); },
+    refuel() { Game.refuel(UI.game); UI.paint(); },
+    setFuel(n) { UI.game.fuel = n; UI.paint(); },
+    pressKey(key, ms) { UI.down(key, 'script'); setTimeout(() => UI.up(key, 'script'), ms || 100); },
+    pause(on) { UI.paused = on; },
+    step(seconds) { for (let t = 0; t < seconds - 1e-9; t += 1/60) UI.tick(1/60); UI.paint(); }
+  };
+}
+
+if (BOOT.tv) {
+  start({ mode: 'game', external: true, fuel: CFG.FUEL_FULL, vehicle: parseInt(BOOT.params.v, 10) || 0 });
+} else {
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(() => {
+    const g = UI.game;
+    return g ? { mode: g.mode, vehicle: g.vehicle, fuel: g.fuel, stars: g.stars } : {};
+  });
+  if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+}
+</script>
+</body>
+</html>
