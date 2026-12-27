@@ -190,7 +190,10 @@ const CFG = {
   CAM_HEIGHT_PER_M: 0.2,
   CAM_PITCH_DEG: 16,
   FOG_START: 90,
-  FOG_END: 300
+  FOG_END: 300,
+  ENGINE_VOLUME: 0.045,     // quiet: clearly below the star, horn and switch sounds
+  ENGINE_HZ: 65,            // base pitch
+  ENGINE_PITCH: [1, 0.86, 0.93, 1.08]   // per vehicle: the excavator is the lowest
 };
 
 const PAL = {
@@ -1082,7 +1085,45 @@ const Sound = {
   horn() { this.tone(370, 0, 0.16, 'square', 0.12); this.tone(466, 0, 0.16, 'square', 0.09); this.tone(370, 0.19, 0.17, 'square', 0.12); this.tone(466, 0.19, 0.17, 'square', 0.09); },
   ding() { this.tone(988, 0, 0.18, 'sine', 0.2); this.tone(1319, 0.09, 0.3, 'sine', 0.2); },
   pop() { this.tone(220, 0, 0.14, 'triangle', 0.25, 700); },
-  empty() { this.tone(330, 0, 0.3, 'triangle', 0.18, 220); this.tone(220, 0.32, 0.45, 'triangle', 0.18, 140); }
+  empty() { this.tone(330, 0, 0.3, 'triangle', 0.18, 220); this.tone(220, 0.32, 0.45, 'triangle', 0.18, 140); },
+  // Engine hum: two low, slightly detuned oscillators, a low-pass filter and a slow tremor.
+  eng: null,
+  // The nodes are made once, then only steered.
+  makeEngine(c) {
+    const gain = c.createGain(), tremor = c.createGain(), filter = c.createBiquadFilter();
+    const lfo = c.createOscillator(), depth = c.createGain();
+    gain.gain.value = 0;
+    filter.type = 'lowpass'; filter.frequency.value = 350;
+    lfo.frequency.value = 10; depth.gain.value = 0.3;
+    lfo.connect(depth); depth.connect(tremor.gain);
+    const oscs = [['sawtooth', 1], ['triangle', 1.015]].map(d => {
+      const o = c.createOscillator();
+      o.type = d[0]; o.frequency.value = CFG.ENGINE_HZ * d[1];
+      o.connect(filter); o.start();
+      return { o, detune: d[1] };
+    });
+    filter.connect(tremor); tremor.connect(gain); gain.connect(c.destination);
+    lfo.start();
+    return { gain, oscs, level: 0, hz: 0 };
+  },
+  // level: 0 = silent, 1 = full speed. Changes glide over about a quarter of a second.
+  engine(level, vehicle) {
+    try {
+      const c = this.ctx;
+      if (!c) return;
+      if (c.state === 'closed') { this.eng = null; return; }
+      if (!this.eng) {
+        if (level <= 0) return;
+        this.eng = this.makeEngine(c);
+      }
+      const e = this.eng, v = Math.round(level * 50) / 50;
+      const hz = CFG.ENGINE_HZ * CFG.ENGINE_PITCH[vehicle] * (0.6 + 0.4 * v);
+      if (v === e.level && hz === e.hz) return;
+      e.level = v; e.hz = hz;
+      e.gain.gain.setTargetAtTime(CFG.ENGINE_VOLUME * v, c.currentTime, 0.08);
+      for (const x of e.oscs) x.o.frequency.setTargetAtTime(hz * x.detune, c.currentTime, 0.08);
+    } catch (err) { /* stay silent */ }
+  }
 };
 
 const UI = {
@@ -1195,7 +1236,13 @@ const UI = {
     this.handleEvents();
     if (this.toastT > 0) this.toastT -= dt;
   },
+  // The engine follows the speed; silent outside driving, when paused or hidden.
+  engine() {
+    const g = this.game, on = g.mode === 'game' && this.glOk && !this.paused && !document.hidden;
+    Sound.engine(on ? g.speed / CFG.SPEED : 0, g.vehicle);
+  },
   paint() {
+    this.engine();
     this.sync();
     if (this.game.mode === 'game') { if (this.glOk) Renderer.render(this.game); }
     else this.drawVideo();
@@ -1329,6 +1376,7 @@ const TvControl = {
     UI.paused = !!on;
     cancelAnimationFrame(UI.raf);
     clearTimeout(this.lostTimer);
+    UI.engine();
     if (UI.paused) return;
     UI.last = performance.now();
     this.fpsFrom = 0;
@@ -1422,6 +1470,9 @@ function boot(glOk, glError) {
   UI.last = performance.now();
   UI.paint();
   UI.schedule();
+
+  // No frames are drawn while the page is hidden, so the engine is faded here.
+  document.addEventListener('visibilitychange', () => UI.engine());
 
   // Helpers for scripted checks.
   window.__proto = {
