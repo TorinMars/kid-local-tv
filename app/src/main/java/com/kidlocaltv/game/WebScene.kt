@@ -10,6 +10,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -35,12 +36,50 @@ class WebScene private constructor(private val web: WebView, private val prefs: 
     private var ready = false
     private var failed = false
     private var released = false
+    private var destroyed = false
+    private var loaded = false
+    private var resumed = false
+    private var rendererGone = false
     private val timeout = Runnable { fail("timeout") }
 
     init {
         setUp()
+        loadWhenShown()
+    }
+
+    /**
+     * Loads the page once the view is on screen and laid out. An old single-process WebView can
+     * refuse a WebGL context to a page that starts before the view has drawn.
+     */
+    private fun loadWhenShown() {
+        web.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                view.removeOnAttachStateChangeListener(this)
+                view.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        view.viewTreeObserver.removeOnPreDrawListener(this)
+                        handler.post { load() }
+                        return true
+                    }
+                })
+            }
+
+            override fun onViewDetachedFromWindow(view: View) = Unit
+        })
+    }
+
+    private fun load() {
+        if (released || loaded) return
+        loaded = true
         val lang = if (Locale.getDefault().language == Locale.CHINESE.language) "zh" else "en"
         web.loadUrl("$PAGE#tv=1&v=${prefs.gameVehicle}&lang=$lang")
+        startTimeout()
+    }
+
+    /** The wait for the page starts when it is loaded and only counts while it can draw. */
+    private fun startTimeout() {
+        handler.removeCallbacks(timeout)
+        if (loaded && resumed && !ready && !failed) handler.postDelayed(timeout, TIMEOUT_MS)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -78,15 +117,13 @@ class WebScene private constructor(private val web: WebView, private val prefs: 
         if (released) return
         web.onResume()
         call("setPaused(false)")
-        // The wait for the page only counts while it can draw.
-        if (!ready && !failed) {
-            handler.removeCallbacks(timeout)
-            handler.postDelayed(timeout, TIMEOUT_MS)
-        }
+        resumed = true
+        startTimeout()
     }
 
     override fun pause() {
         if (released) return
+        resumed = false
         handler.removeCallbacks(timeout)
         call("setPaused(true)")
         web.onPause()
@@ -105,6 +142,18 @@ class WebScene private constructor(private val web: WebView, private val prefs: 
         released = true
         handler.removeCallbacksAndMessages(null)
         (web.parent as? ViewGroup)?.removeView(web)
+        if (ready && !rendererGone) {
+            // The page gives its WebGL context back first, so that contexts do not pile up.
+            web.evaluateJavascript("window.kidGame&&kidGame.dispose()") { handler.post { destroy() } }
+            handler.postDelayed({ destroy() }, DISPOSE_WAIT_MS)
+        } else {
+            destroy()
+        }
+    }
+
+    private fun destroy() {
+        if (destroyed) return
+        destroyed = true
         web.removeJavascriptInterface(BRIDGE)
         web.destroy()
     }
@@ -164,6 +213,7 @@ class WebScene private constructor(private val web: WebView, private val prefs: 
         /** Returning true keeps the app alive; the dead WebView must then go. */
         @TargetApi(Build.VERSION_CODES.O)
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            rendererGone = true
             release()
             fail("render process gone")
             return true
@@ -175,6 +225,7 @@ class WebScene private constructor(private val web: WebView, private val prefs: 
         private const val PAGE = "file:///android_asset/game/index.html"
         private const val BRIDGE = "KidTv"
         private const val TIMEOUT_MS = 20_000L
+        private const val DISPOSE_WAIT_MS = 500L
         /** The sky at the top of the page. */
         const val SKY = 0xFF6EC1F0.toInt()
 

@@ -761,6 +761,8 @@ const BOOT = window.kidBoot;
 const GL_ATTRS = { antialias: true, alpha: false, stencil: false };   // antialias can be turned off here
 const TV_MAX_W = 1280, TV_MAX_H = 720;                                  // drawing size limit in TV mode
 
+const GL_RETRY_MS = 250, GL_TRIES = 32;                                  // about 8 s
+
 const Renderer = {
   gl: null,
   init(canvas) {
@@ -1310,6 +1312,17 @@ const TvControl = {
     Game.runOut(UI.game);
     UI.handleEvents();
   },
+  // The app is closing the game: give the WebGL context and the audio back.
+  dispose() {
+    this.setPaused(true);
+    try {
+      const lose = Renderer.gl.getExtension('WEBGL_lose_context');
+      UI.glOk = false;
+      if (lose) lose.loseContext();
+      if (Sound.ctx) Sound.ctx.close().catch(() => {});
+      console.log('gl released');
+    } catch (e) { console.log('dispose: ' + e); }
+  },
   setPaused(on) {
     if (!on) Sound.unlock();
     if (!!on === UI.paused) return;
@@ -1358,12 +1371,37 @@ const TvControl = {
 };
 
 /* ---------- Boot ---------- */
+// The first try for a WebGL context can fail while the WebView has not drawn anything yet (seen on
+// an old TV), so it is made from a frame callback and repeated before giving up.
+function initGl(done) {
+  const since = performance.now();
+  let tries = 0, error = 'no WebGL';
+  const attempt = () => {
+    let canvas = $('gl'), ok = false;
+    if (tries > 0) {                 // a new element: an old WebView may keep the failure on the old one
+      const fresh = canvas.cloneNode(false);
+      canvas.parentNode.replaceChild(fresh, canvas);
+      canvas = fresh;
+    }
+    tries++;
+    canvas.addEventListener('webglcontextcreationerror', e => console.log('webglcontextcreationerror: ' + e.statusMessage));
+    try { ok = Renderer.init(canvas); }
+    catch (e) { error = 'WebGL: ' + e.message; console.log(error); }
+    if (ok) console.log('gl ready after ' + tries + ' tries, ' + Math.round(performance.now() - since) + ' ms');
+    if (ok || tries >= GL_TRIES) done(ok, error);
+    else setTimeout(attempt, GL_RETRY_MS);
+  };
+  requestAnimationFrame(attempt);
+}
+
 function start(saved) {
   UI.game = Game.create(saved || {});
-  let glError = 'no WebGL';
   if (BOOT.tv) console.log('ua=' + navigator.userAgent);
-  try { UI.glOk = Renderer.init($('gl')); }
-  catch (e) { UI.glOk = false; glError = 'WebGL: ' + e.message; console.error(e); }
+  initGl((ok, error) => boot(ok, error));
+}
+
+function boot(glOk, glError) {
+  UI.glOk = glOk;
   UI.show('noGl', !UI.glOk);
   if (BOOT.tv) {
     if (!UI.glOk) { BOOT.failed(glError); return; }
@@ -1376,6 +1414,7 @@ function start(saved) {
       switchVehicle: step => TvControl.switchVehicle(step),
       honk: () => TvControl.honk(),
       runOutOfFuel: () => TvControl.runOutOfFuel(),
+      dispose: () => TvControl.dispose(),
       setPaused: on => TvControl.setPaused(on)
     };
   } else UI.bind();
